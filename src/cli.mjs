@@ -9,13 +9,13 @@ const HELP = `scratchboard ${pkg.version}
   scratchboard                      bake to temp, open, exit
   scratchboard --serve              serve and watch a board or live session
   scratchboard --out <path>         write the baked HTML here instead of temp
-  scratchboard --config <path>      use this board or live session config
+  scratchboard --config <path>      use this config, else ./scratchboard.json only
   scratchboard --port <n>           serve mode, default 8787, walks up on conflict
   scratchboard --no-open            do not launch a browser
   scratchboard --scan               print the JSON payload to stdout, exit
   scratchboard --help               print this
   scratchboard --version            print the version
-  scratchboard init                 detect and write scratchboard.json
+  scratchboard init                 detect and write scratchboard.json here
     --tickets <glob>                skip the ticket-path prompt
     --yes                           accept detection, never prompt
 `;

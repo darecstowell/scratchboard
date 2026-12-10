@@ -6,12 +6,12 @@ import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
 
-function readBoardSource({ root, configPath, inline = undefined }) {
+function readBoardSource({ root, configPath, startDir = undefined, inline = undefined }) {
   const warnings = [];
   const source = inline
     ? { raw: inline, config: validate(inline, warnings), readable: true, session: false }
     : readConfig(configPath, warnings);
-  return { root, configPath, warnings, ...source };
+  return { root, configPath, startDir, warnings, ...source };
 }
 
 export async function resolveBoard(options) {
@@ -19,21 +19,21 @@ export async function resolveBoard(options) {
 }
 
 /** Config wins key by key. Everything absent comes from detection. */
-async function completeBoard(options, { root, configPath, config, warnings, session }) {
+async function completeBoard(options, { root, configPath, startDir, config, warnings, session }) {
   if (session) throw new Error(`${configPath}: expected a standalone board config`);
   // A named parser makes the preset irrelevant, so it satisfies the format requirement alone.
   const reads = config.format || config.parser;
   const complete = config.tickets && reads && config.lanes;
   const report = complete ? null : await detect(root, options);
   if (report && !report.format && !reads) {
-    return { root, configPath, config: null, warnings, report };
+    return { root, configPath, startDir, config: null, warnings, report };
   }
 
   const merged = { ...(report ? configFrom(report) : {}), ...config };
   if (!merged.title) merged.title = basename(root);
   if (!merged.facets) merged.facets = [];
 
-  return { root, configPath, config: merged, warnings, report };
+  return { root, configPath, startDir, config: merged, warnings, report };
 }
 
 /** A warning nobody reads is a ticket quietly dropped, so the terminal carries them too.
@@ -160,7 +160,7 @@ export async function board(options) {
       return serveBoards(boards, options);
     }
   }
-  const { root, configPath, config, warnings, report } = resolved
+  const { root, configPath, startDir, config, warnings, report } = resolved
     ? { ...resolved, configPath: source.configPath }
     : await completeBoard(options, source);
   if (!config) {
@@ -185,5 +185,5 @@ export async function board(options) {
   }
 
   const { bakeToFile } = await import("./bake.mjs");
-  return bakeToFile({ payload, options, report, root, configPath });
+  return bakeToFile({ payload, options, report, root, configPath, startDir });
 }

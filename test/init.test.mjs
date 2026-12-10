@@ -113,7 +113,9 @@ test("init creates the config beside the tickets when the repo holds none", asyn
 
   await init({ yes: true });
 
-  const after = JSON.parse(await readFile(join(root, "scratchboard.json"), "utf8"));
+  const saved = JSON.parse(await readFile(join(root, "scratchboard.json"), "utf8"));
+  assert.equal(saved.boards.length, 1);
+  const after = saved.boards[0].config;
   assert.equal(after.tickets, "tasks/**/*.md");
   assert.equal(after.format, "yaml-frontmatter");
   assert.deepEqual(after.lanes.map((lane) => lane.name), ["Todo", "Done"]);
