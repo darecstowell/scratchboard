@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { readFile, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -6,7 +6,7 @@ import { resolveRoot } from "./root.mjs";
 import { loadConfig } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
-import { pkg } from "./cli.mjs";
+import { pkg, validateRepositories } from "./cli.mjs";
 
 /** Config wins key by key. Everything absent comes from detection. */
 export async function resolveBoard(options) {
@@ -57,24 +57,39 @@ async function repositoryBoards(options) {
   const listPath = resolve(options.repositories);
   let entries;
   try { entries = JSON.parse(await readFile(listPath, "utf8")); }
-  catch (error) { throw new Error(`cannot read repository list ${listPath}: ${error.message}`); }
+  catch (error) { throw new Error(`cannot read repository list ${listPath}: ${error.message}`, { cause: error }); }
   if (!Array.isArray(entries) || !entries.length || entries.some((entry) => typeof entry !== "string" || !entry.trim())) {
     throw new Error(`repository list ${listPath} must be a non-empty array of paths`);
   }
   const boards = [];
   for (const entry of entries) {
     const root = resolve(dirname(listPath), entry);
+    let actual;
     try {
-      const actual = await realpath(root);
+      const candidate = await realpath(root);
       const gitRoot = execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (await realpath(gitRoot) !== actual) throw new Error("path is not a checkout root");
+      if (await realpath(gitRoot) !== candidate) throw new Error("path is not a checkout root");
+      actual = candidate;
       const resolved = await resolveBoard({ checkoutRoot: root });
       if (!resolved.config) throw new Error("could not detect a board");
-      const payload = await scan({ ...resolved, version: pkg.version });
-      boards.push({ ...resolved, payload });
+      boards.push({ ...resolved, actual });
     } catch (error) {
       const reason = error.code === "ENOENT" ? "checkout not found" : error.message;
-      boards.push({ root, reason });
+      boards.push({ root, reason, actual });
+    }
+  }
+  for (const item of boards) {
+    if (!item.config) continue;
+    item.excludedRoots = boards.filter((other) => {
+      if (!other.actual || other === item) return false;
+      const path = relative(item.actual, other.actual);
+      return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+    }).map((other) => join(item.root, relative(item.actual, other.actual)));
+    try {
+      item.payload = await scan({ ...item, version: pkg.version });
+    } catch (error) {
+      item.reason = error.message;
+      delete item.config;
     }
   }
   return boards;
@@ -82,12 +97,15 @@ async function repositoryBoards(options) {
 
 export async function board(options) {
   if (options.repositories) {
-    if (!options.serve || options.scan || options.out || options.config || options.command !== "board") {
-      throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
-    }
+    validateRepositories(options);
     const boards = await repositoryBoards(options);
     const first = boards.find((item) => item.config);
-    if (!first) throw new Error("no available checkout boards");
+    if (!first) {
+      throw new Error(`no available checkout boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
+    }
+    for (const item of boards) {
+      if (item.payload && notice(item.payload)) process.stderr.write(`${item.root}:\n${notice(item.payload)}`);
+    }
     const { serve } = await import("./serve.mjs");
     return serve({ ...first, boards, options });
   }

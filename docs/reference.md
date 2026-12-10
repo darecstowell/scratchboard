@@ -36,6 +36,7 @@ scratchboard                      bake to temp, open, exit
 scratchboard --serve              serve + watch + live reload
 scratchboard --out <path>         write the baked HTML here instead of temp
 scratchboard --config <path>      use this config, and its directory as the root
+scratchboard --repositories <path> list checkout roots for live mode
 scratchboard --port <n>           serve mode, default 8787, walks up on conflict
 scratchboard --no-open            do not launch a browser
 scratchboard --scan               print the JSON payload to stdout, exit
@@ -53,6 +54,11 @@ unknown flag or command stops the run rather than being ignored.
 temp directory, mode `0600`, and opened. `--out <path>` writes it where you say instead, and
 overwrites what is there. Only `--scan` writes to stdout, so every human line goes to stderr and
 the payload can be piped.
+
+**`--repositories <path>`.** With `--serve`, read a JSON array of Git checkout root paths in
+navigation order. Paths may be absolute or relative to the JSON file. The first available board
+opens, and each checkout uses its own `scratchboard.json` or autodetection. Restart to apply
+changes to the list. This option cannot be combined with `--scan`, `--out`, `--config`, or `init`.
 
 **`--serve`.** Binds `127.0.0.1` only. `--port` takes 1 to 65535, and when that port is busy it
 walks up, trying 40 ports in all. The port it prints is the port it bound. On a

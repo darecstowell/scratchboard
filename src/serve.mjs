@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { watch } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative, isAbsolute, sep } from "node:path";
 import { globRoot, walk } from "./walk.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
@@ -63,10 +63,17 @@ function nativeWatcher(dirs, fire) {
   };
 }
 
-async function mark(dirs) {
+function excludedPath(path, excludedRoots) {
+  return excludedRoots.some((root) => {
+    const fromRoot = relative(root, path);
+    return fromRoot === "" || (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot));
+  });
+}
+
+async function mark(dirs, excludedRoots = []) {
   const marks = [];
   for (const dir of dirs) {
-    for (const path of await walk(dir)) {
+    for (const path of await walk(dir, { skip: (entry) => excludedPath(join(dir, entry), excludedRoots) })) {
       try {
         const info = await stat(join(dir, path));
         marks.push(`${dir}/${path}:${info.mtimeMs}:${info.size}`);
@@ -78,7 +85,7 @@ async function mark(dirs) {
   return marks.join("\n");
 }
 
-function pollWatcher(dirs, fire, interval) {
+function pollWatcher(dirs, fire, interval, excludedRoots) {
   let previous = null;
   let stopped = false;
   let busy = false;
@@ -87,7 +94,7 @@ function pollWatcher(dirs, fire, interval) {
     if (stopped || busy) return;
     busy = true;
     try {
-      const now = await mark(dirs);
+      const now = await mark(dirs, excludedRoots);
       if (previous !== null && now !== previous) fire();
       previous = now;
     } finally {
@@ -108,8 +115,20 @@ function pollWatcher(dirs, fire, interval) {
 }
 
 /** One interface over both paths, so a test can force the poller. */
-export function createWatcher({ dirs, onChange, mode = watchMode(), interval = POLL_MS }) {
-  return mode === "poll" ? pollWatcher(dirs, onChange, interval) : nativeWatcher(dirs, onChange);
+export function createWatcher({ dirs, onChange, mode = watchMode(), interval = POLL_MS, excludedRoots = [] }) {
+  if (mode === "poll") return pollWatcher(dirs, onChange, interval, excludedRoots);
+  if (!excludedRoots.length) return nativeWatcher(dirs, onChange);
+  let previous;
+  let stopped = false;
+  let pending = mark(dirs, excludedRoots).then((value) => { previous = value; });
+  const watcher = nativeWatcher(dirs, () => {
+    pending = pending.then(async () => {
+      const now = await mark(dirs, excludedRoots);
+      if (!stopped && now !== previous) onChange();
+      previous = now;
+    });
+  });
+  return { ready: pending, close() { stopped = true; watcher.close(); } };
 }
 
 /** A loopback bind still answers a page that resolved its own name to 127.0.0.1, so name the host. */
@@ -153,7 +172,7 @@ async function serveBoards(boards, options) {
       : `<span>${escapeHtml(item.root)} <small>${escapeHtml(item.reason)}</small></span>`).join(" ");
     bake({ payload: state.current, live: true }).then((html) => {
       html = html.replace('new EventSource("/events")', `new EventSource("/boards/${index}/events")`);
-      html = html.replace("<body>", `<body><nav aria-label="Repository boards" style="padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
+      html = html.replace('<div class="frame">', () => `<div class="frame"><nav aria-label="Repository boards" style="flex: none; padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       response.end(html);
     }, (error) => { response.writeHead(500); response.end(`${error.message}\n`); });
@@ -163,12 +182,12 @@ async function serveBoards(boards, options) {
   for (const state of states) {
     if (!state.config) continue;
     const base = globRoot(state.config.tickets);
-    state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, onChange() {
+    state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, excludedRoots: state.excludedRoots, onChange() {
       clearTimeout(state.timer);
       state.timer = setTimeout(() => {
         state.pending = state.pending.then(async () => {
           try {
-            state.current = await scan({ root: state.root, config: state.config, warnings: state.warnings, version: pkg.version });
+            state.current = await scan({ root: state.root, config: state.config, warnings: state.warnings, excludedRoots: state.excludedRoots, version: pkg.version });
             for (const client of state.clients) client.write(`data: ${JSON.stringify(state.current)}\n\n`);
           } catch (error) { process.stderr.write(`  scan failed: ${error.message}\n`); }
         });
@@ -182,7 +201,7 @@ async function serveBoards(boards, options) {
     for (const state of states) { clearTimeout(state.timer); state.watcher?.close(); }
     await Promise.all(states.map((state) => state.pending));
     for (const state of states) for (const client of state.clients) client.end();
-    await new Promise((closed) => server.close(closed));
+    await new Promise((closed) => { server.close(closed); });
   } };
 }
 

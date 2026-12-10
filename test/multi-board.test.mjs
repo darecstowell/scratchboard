@@ -1,12 +1,11 @@
 import { test } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { get } from 'node:http';
-import { rm } from 'node:fs/promises';
 
 async function checkout(root, title) {
   await mkdir(join(root, 'tickets', 'todo'), { recursive: true });
@@ -17,6 +16,7 @@ async function checkout(root, title) {
 
 test('one live server switches between ordered checkout boards', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'scratchboard-multi-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const first = join(dir, 'first');
   const second = join(dir, 'second');
   await checkout(first, 'Alpha');
@@ -40,8 +40,9 @@ test('one live server switches between ordered checkout boards', async (t) => {
   assert.doesNotMatch(other, /Alpha ticket/);
 });
 
-test('a malformed repository list reports a launch error', async () => {
+test('a malformed repository list reports a launch error', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'scratchboard-invalid-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const list = join(dir, 'boards.json');
   await writeFile(list, '{invalid');
   const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
@@ -111,12 +112,12 @@ test('edits reach only the event stream for their checkout', async (t) => {
   const beta = await stream('/boards/1/events');
   async function waitForEvent(events) {
     const deadline = Date.now() + 8000;
-    while (!events.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    while (!events.length && Date.now() < deadline) await new Promise(resolve => { setTimeout(resolve, 50); });
     assert.ok(events.length, 'expected a live update');
   }
   await writeFile(join(first, 'tickets', 'todo', '1-one.md'), '---\ntitle: Alpha changed\n---\n# Alpha changed\n');
   await waitForEvent(alpha);
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await new Promise(resolve => { setTimeout(resolve, 1200); });
   assert.equal(beta.length, 0, 'editing Alpha must not notify Beta');
   assert.ok(alpha.at(-1).groups.some(group => group.title === 'Alpha effort'));
   assert.ok(alpha.at(-1).groups.every(group => group.title !== 'Beta effort'));
@@ -127,7 +128,7 @@ test('edits reach only the event stream for their checkout', async (t) => {
   await writeFile(join(second, '.scratch', 'todo', '1-item.md'), '---\ntitle: Beta changed\n---\n# Beta changed\n');
   const alphaCount = alpha.length;
   await waitForEvent(beta);
-  await new Promise(resolve => setTimeout(resolve, 1200));
+  await new Promise(resolve => { setTimeout(resolve, 1200); });
   assert.equal(alpha.length, alphaCount, 'editing Beta must not notify Alpha');
   assert.ok(beta.at(-1).groups.some(group => group.title === 'Beta effort'));
   assert.ok(beta.at(-1).groups.every(group => group.title !== 'Alpha effort'));
@@ -139,6 +140,7 @@ test('edits reach only the event stream for their checkout', async (t) => {
 
 test('unavailable checkouts remain visible while the first healthy board opens', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'scratchboard-unavailable-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const healthy = join(dir, 'healthy');
   await checkout(healthy, 'Healthy');
   await mkdir(join(healthy, 'nested'));
@@ -190,4 +192,82 @@ test('switcher distinguishes duplicate titles and uses the checkout name as fall
   assert.ok(page.includes(`>Shared <small>${first}</small></a>`));
   assert.ok(page.includes(`>Shared <small>${second}</small></a>`));
   assert.ok(page.includes(`>fallback-name <small>${fallback}</small></a>`));
+});
+
+test('all unavailable checkouts report each path and reason', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-none-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const list = join(dir, 'boards.json');
+  await writeFile(list, JSON.stringify(['missing-one', 'missing-two']));
+  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 1);
+  assert.ok(errors.includes(join(dir, 'missing-one')));
+  assert.ok(errors.includes(join(dir, 'missing-two')));
+  assert.match(errors, /checkout not found/);
+});
+
+test('startup warnings include the affected checkout path', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-warning-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = join(dir, 'board');
+  await checkout(root, 'Warnings');
+  const configPath = join(root, 'scratchboard.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.unknownSetting = true;
+  await writeFile(configPath, JSON.stringify(config));
+  const list = join(dir, 'boards.json');
+  await writeFile(list, JSON.stringify([root]));
+  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
+  t.after(() => child.kill());
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const deadline = Date.now() + 5000;
+  while (!errors.includes('unknownSetting') && child.exitCode === null && Date.now() < deadline) {
+    await new Promise(resolve => { setTimeout(resolve, 20); });
+  }
+  assert.ok(errors.includes(root));
+  assert.ok(errors.includes('unknownSetting'));
+});
+
+test('nested Git checkouts keep scans and live notifications independent', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-nested-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const parent = join(dir, 'parent');
+  const nested = join(parent, 'nested');
+  await checkout(parent, 'Parent $$ board');
+  await checkout(nested, 'Nested');
+  const configPath = join(parent, 'scratchboard.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.tickets = '**/*.md';
+  await writeFile(configPath, JSON.stringify(config));
+  const list = join(dir, 'boards.json');
+  await writeFile(list, JSON.stringify([parent, nested]));
+  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
+  t.after(() => child.kill());
+  let output = '';
+  let errors = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
+    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error(`server exited: ${errors}`); })]);
+  }
+  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const page = await (await fetch(base)).text();
+  assert.ok(page.includes('>Parent $$ board <small>'));
+  assert.ok(page.indexOf('<div class="frame"><nav aria-label="Repository boards"') !== -1);
+  assert.match(page, /Parent \$\$ board ticket/);
+  assert.doesNotMatch(page, /Nested ticket/);
+  const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
+  assert.match(nestedPage, /Nested ticket/);
+  const response = await fetch(new URL('/boards/0/events', base));
+  const reader = response.body.getReader();
+  t.after(() => reader.cancel());
+  await reader.read();
+  await writeFile(join(nested, 'tickets', 'todo', '1-one.md'), '# Changed nested ticket\n');
+  const event = reader.read();
+  const result = await Promise.race([event.then(() => 'event'), new Promise(resolve => { setTimeout(() => resolve('quiet'), 1500); })]);
+  assert.equal(result, 'quiet');
 });

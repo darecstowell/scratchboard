@@ -87,6 +87,12 @@ export function parseArgs(argv) {
   return opts;
 }
 
+export function validateRepositories(options) {
+  if (options.repositories && (options.command !== "board" || !options.serve || options.scan || options.out || options.config)) {
+    throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
+  }
+}
+
 export async function run(argv) {
   const opts = parseArgs(argv);
 
@@ -99,9 +105,7 @@ export async function run(argv) {
     return;
   }
 
-  if (opts.repositories && (opts.command !== "board" || !opts.serve || opts.scan || opts.out || opts.config)) {
-    throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
-  }
+  validateRepositories(opts);
 
   if (opts.command === "init") {
     const { init } = await import("./detect.mjs");
