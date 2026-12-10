@@ -168,11 +168,11 @@ async function serveBoards(boards, options) {
     if (!state || !state.config) { response.writeHead(404); response.end("not found\n"); return; }
     if (match && match[2]) return sse(request, response, state.clients);
     const links = states.map((item, i) => item.config
-      ? `<a href="/boards/${i}"${i === index ? ' aria-current="page"' : ""}>${escapeHtml(item.config.title)} <small>${escapeHtml(item.root)}</small></a>`
-      : `<span>${escapeHtml(item.root)} <small>${escapeHtml(item.reason)}</small></span>`).join(" ");
+      ? `<a href="/boards/${i}"${i === index ? ' aria-current="page"' : ""} style="max-width: 100%; overflow-wrap: anywhere">${escapeHtml(item.config.title)} <small>${escapeHtml(item.root)}</small></a>`
+      : `<span style="max-width: 100%; overflow-wrap: anywhere">${escapeHtml(item.root)} <small>${escapeHtml(item.reason)}</small></span>`).join(" ");
     bake({ payload: state.current, live: true }).then((html) => {
       html = html.replace('new EventSource("/events")', `new EventSource("/boards/${index}/events")`);
-      html = html.replace('<div class="frame">', () => `<div class="frame"><nav aria-label="Repository boards" style="flex: none; padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
+      html = html.replace('<div class="frame">', () => `<div class="frame"><nav aria-label="Repository boards" tabindex="0" style="flex: none; max-height: 30vh; overflow-y: auto; padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       response.end(html);
     }, (error) => { response.writeHead(500); response.end(`${error.message}\n`); });

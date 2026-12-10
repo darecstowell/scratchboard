@@ -236,7 +236,7 @@ test('nested Git checkouts keep scans and live notifications independent', async
   const dir = await mkdtemp(join(tmpdir(), 'scratchboard-nested-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const parent = join(dir, 'parent');
-  const nested = join(parent, 'nested');
+  const nested = join(parent, `nested-${'x'.repeat(160)}`);
   await checkout(parent, 'Parent $$ board');
   await checkout(nested, 'Nested');
   const configPath = join(parent, 'scratchboard.json');
@@ -258,6 +258,9 @@ test('nested Git checkouts keep scans and live notifications independent', async
   const page = await (await fetch(base)).text();
   assert.ok(page.includes('>Parent $$ board <small>'));
   assert.ok(page.indexOf('<div class="frame"><nav aria-label="Repository boards"') !== -1);
+  assert.match(page, /<nav[^>]*max-height: 30vh[^>]*overflow-y: auto/);
+  assert.match(page, /<a[^>]*max-width: 100%[^>]*overflow-wrap: anywhere/);
+  assert.ok(page.includes(nested));
   assert.match(page, /Parent \$\$ board ticket/);
   assert.doesNotMatch(page, /Nested ticket/);
   const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
