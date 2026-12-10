@@ -4,7 +4,7 @@
 
 <h1>scratchboard</h1>
 
-<p><b>Your markdown tickets as a kanban board, for any git repository</b></p>
+<p><b>Your local markdown tickets as a kanban board</b></p>
 
 <p>Read-only by choice: tickets are agent-driven, so the agent moves the card.<br>
 It owns no directory and no file format: it reads the layout your repo already has.</p>

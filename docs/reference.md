@@ -83,8 +83,11 @@ as usual, and `--config <path>` selects the session file explicitly.
 }
 ```
 
-Each `root` names a Git checkout root. Paths can be absolute or relative to the session file's
-directory.
+Each `root` names an existing local directory. Use a checkout root, a subdirectory inside a
+checkout, or a directory outside Git. Paths can be absolute or relative to the session file's
+directory. A listed child board's files and updates stay out of its parent board. Ticket dates
+use Git history where available and file modification times elsewhere.
+
 The switcher follows list order and opens the first available board. Each board reads the
 standalone `scratchboard.json` at its root if present. Scratchboard uses autodetection if the
 file is missing or is the session config itself.
