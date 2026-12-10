@@ -2,15 +2,29 @@ import { test, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { get } from 'node:http';
 
 const cli = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
 
+async function localConfig(base, root) {
+  try {
+    return JSON.parse(await readFile(join(resolvePath(base, root), 'scratchboard.json'), 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The session file is the only source of settings, so a fixture's own config is inlined. */
 async function writeSession(path, roots) {
-  await writeFile(path, JSON.stringify({ boards: roots.map(root => ({ root })) }));
+  const base = dirname(path);
+  const boards = await Promise.all(roots.map(async (root) => {
+    const config = await localConfig(base, root);
+    return config ? { root, config } : { root };
+  }));
+  await writeFile(path, JSON.stringify({ boards }));
 }
 
 async function launch(t, cwd, args = []) {
@@ -510,4 +524,33 @@ test('full and partial inline settings customize each live board independently',
     ['1', 'tasks/1-custom.md', 'Custom parser ticket'],
   ]);
   assert.ok(customized.warnings.every(warning => !/entryFuture|inlineOnlyWarning|sessionFuture/.test(warning.reason)));
+});
+
+test('a listed root ignores its own scratchboard.json, including for a root-only entry', async (t) => {
+  const dir = await writeRepo(t);
+  const rootOnly = join(dir, 'root-only');
+  const partial = join(dir, 'partial');
+  for (const root of [rootOnly, partial]) {
+    await mkdir(join(root, '.scratch', 'todo'), { recursive: true });
+    for (let id = 1; id <= 3; id++) {
+      await writeFile(join(root, '.scratch', 'todo', `${id}-one.md`), `---\ntitle: Detected ${id}\n---\n# Detected ${id}\n`);
+    }
+    execFileSync('git', ['init', '-q', root]);
+    await mkdir(join(root, 'elsewhere'), { recursive: true });
+    await writeFile(join(root, 'elsewhere', '1-other.md'), '---\ntitle: Local config ticket\n---\n# Local config ticket\n');
+    await writeFile(join(root, 'scratchboard.json'), JSON.stringify({ title: 'Local title', tickets: 'elsewhere/**/*.md', format: 'yaml-frontmatter', lanes: [{ name: 'Local lane', match: { path: 'elsewhere/**' } }] }));
+  }
+  const session = join(dir, 'live.json');
+  await writeFile(session, JSON.stringify({ boards: [
+    { root: 'root-only' },
+    { root: 'partial', config: { title: 'Inline title' } },
+  ] }));
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
+
+  for (const [route, title] of [['/', 'root-only'], ['/boards/1', 'Inline title']]) {
+    const payload = await loadPayload(base, route);
+    assert.equal(payload.title, title);
+    assert.ok(payload.lanes.every(lane => lane.name !== 'Local lane'));
+    assert.deepEqual(payload.tickets.map(ticket => ticket.title).sort(), ['Detected 1', 'Detected 2', 'Detected 3'], route);
+  }
 });

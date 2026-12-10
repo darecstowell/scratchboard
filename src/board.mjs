@@ -1,7 +1,6 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { CONFIG_NAME, pathWithin, resolveRoot } from "./root.mjs";
+import { pathWithin, resolveRoot } from "./root.mjs";
 import { readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
@@ -87,7 +86,6 @@ async function sessionBoards({ configPath, raw }) {
   for (const warning of unknownSessionKeys(raw, ["boards"], configPath)) {
     process.stderr.write(`  ${warning.path}: ${warning.reason}\n`);
   }
-  const sessionPath = await realpath(configPath);
   /** @type {SessionBoard[]} */
   const boards = [];
   for (const [index, entry] of entries.entries()) {
@@ -109,13 +107,10 @@ async function sessionBoards({ configPath, raw }) {
       .filter((other) => other.actual && other.actual !== item.actual && pathWithin(item.actual, other.actual))
       .map((other) => other.actual);
     try {
-      const inline = entries[index].config;
-      const standalonePath = join(item.root, CONFIG_NAME);
-      const localConfigPath = !inline && existsSync(standalonePath) && await realpath(standalonePath) !== sessionPath
-        ? standalonePath : null;
-      const source = readBoardSource({ root: item.root, configPath: inline ? configPath : localConfigPath, inline });
+      const inline = entries[index].config ?? {};
+      const source = readBoardSource({ root: item.root, configPath, inline });
       source.warnings.unshift(...item.warnings);
-      const options = { excludedRoots: item.excludedRoots, tickets: inline ? source.config.tickets : undefined };
+      const options = { excludedRoots: item.excludedRoots, tickets: source.config.tickets };
       const resolved = await completeBoard(options, source);
       if (!resolved.config) throw new Error("could not detect a board");
       Object.assign(item, resolved);
