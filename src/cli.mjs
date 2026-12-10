@@ -10,6 +10,7 @@ const HELP = `scratchboard ${pkg.version}
   scratchboard --serve              serve + watch + live reload
   scratchboard --out <path>         write the baked HTML here instead of temp
   scratchboard --config <path>      use this config, and its directory as the root
+  scratchboard --repositories <path> list checkout roots for live mode
   scratchboard --port <n>           serve mode, default 8787, walks up on conflict
   scratchboard --no-open            do not launch a browser
   scratchboard --scan               print the JSON payload to stdout, exit
@@ -20,7 +21,7 @@ const HELP = `scratchboard ${pkg.version}
     --yes                           accept detection, never prompt
 `;
 
-const VALUE_FLAGS = new Set(["--out", "--config", "--port", "--tickets"]);
+const VALUE_FLAGS = new Set(["--out", "--config", "--port", "--tickets", "--repositories"]);
 const BOOL_FLAGS = new Set([
   "--serve",
   "--no-open",
@@ -46,6 +47,7 @@ export function parseArgs(argv) {
     config: null,
     port: 8787,
     tickets: null,
+    repositories: null,
   };
 
   const rest = [...argv];
@@ -63,6 +65,7 @@ export function parseArgs(argv) {
       if (arg === "--out") opts.out = value;
       else if (arg === "--config") opts.config = value;
       else if (arg === "--tickets") opts.tickets = value;
+      else if (arg === "--repositories") opts.repositories = value;
       else if (arg === "--port") {
         const port = Number(value);
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -94,6 +97,10 @@ export async function run(argv) {
   if (opts.version) {
     process.stdout.write(`${pkg.version}\n`);
     return;
+  }
+
+  if (opts.repositories && (opts.command !== "board" || !opts.serve || opts.scan || opts.out || opts.config)) {
+    throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
   }
 
   if (opts.command === "init") {

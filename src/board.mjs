@@ -1,4 +1,7 @@
-import { basename } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { readFile, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolveRoot } from "./root.mjs";
 import { loadConfig } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
@@ -7,7 +10,9 @@ import { pkg } from "./cli.mjs";
 
 /** Config wins key by key. Everything absent comes from detection. */
 export async function resolveBoard(options) {
-  const { root, configPath } = resolveRoot(options);
+  const { root, configPath } = options.checkoutRoot
+    ? { root: options.checkoutRoot, configPath: existsSync(join(options.checkoutRoot, "scratchboard.json")) ? join(options.checkoutRoot, "scratchboard.json") : null }
+    : resolveRoot(options);
   const warnings = [];
   const config = loadConfig(configPath, warnings);
 
@@ -48,7 +53,39 @@ export function notice(payload) {
   ].join("\n");
 }
 
+async function repositoryBoards(options) {
+  const listPath = resolve(options.repositories);
+  let entries;
+  try { entries = JSON.parse(await readFile(listPath, "utf8")); }
+  catch (error) { throw new Error(`cannot read repository list ${listPath}: ${error.message}`); }
+  if (!Array.isArray(entries) || !entries.length || entries.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error(`repository list ${listPath} must be a non-empty array of paths`);
+  }
+  const boards = [];
+  for (const entry of entries) {
+    const root = resolve(dirname(listPath), entry);
+    try {
+      const actual = await realpath(root);
+      const gitRoot = execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (await realpath(gitRoot) !== actual) throw new Error("path is not a checkout root");
+      const resolved = await resolveBoard({ checkoutRoot: root });
+      if (!resolved.config) throw new Error("could not detect a board");
+      const payload = await scan({ ...resolved, version: pkg.version });
+      boards.push({ ...resolved, payload });
+    } catch (error) { throw new Error(`cannot load checkout ${root}: ${error.message}`); }
+  }
+  return boards;
+}
+
 export async function board(options) {
+  if (options.repositories) {
+    if (!options.serve || options.scan || options.out || options.config || options.command !== "board") {
+      throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
+    }
+    const boards = await repositoryBoards(options);
+    const { serve } = await import("./serve.mjs");
+    return serve({ ...boards[0], boards, options });
+  }
   const { root, configPath, config, warnings, report } = await resolveBoard(options);
   if (!config) {
     process.stderr.write(failure(report));

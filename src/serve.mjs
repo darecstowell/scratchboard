@@ -130,7 +130,56 @@ function sse(request, response, clients) {
   request.on("close", () => clients.delete(response));
 }
 
-export async function serve({ root, config, options = {}, payload, warnings = [] }) {
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+
+async function serveBoards(boards, options) {
+  let bound = 0;
+  const states = boards.map((board) => ({ ...board, current: board.payload, clients: new Set(), timer: null }));
+  const server = createServer((request, response) => {
+    if (!hostAllowed(request.headers.host, bound)) {
+      response.writeHead(403); response.end("host not allowed\n"); return;
+    }
+    const path = (request.url || "/").split("?")[0];
+    const match = /^\/boards\/(\d+)(\/events)?$/.exec(path);
+    const index = path === "/" || path === "/index.html" ? 0 : match ? Number(match[1]) : -1;
+    const state = states[index];
+    if (!state) { response.writeHead(404); response.end("not found\n"); return; }
+    if (match && match[2]) return sse(request, response, state.clients);
+    const links = states.map((item, i) => `<a href="/boards/${i}"${i === index ? ' aria-current="page"' : ""}>${escapeHtml(item.config.title)} <small>${escapeHtml(item.root)}</small></a>`).join(" ");
+    bake({ payload: state.current, live: true }).then((html) => {
+      html = html.replace('new EventSource("/events")', `new EventSource("/boards/${index}/events")`);
+      html = html.replace("<body>", `<body><nav aria-label="Repository boards" style="padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(html);
+    }, (error) => { response.writeHead(500); response.end(`${error.message}\n`); });
+  });
+  bound = await listen(server, typeof options.port === "number" ? options.port : 8787);
+  const url = `http://${HOST}:${bound}/`;
+  for (const state of states) {
+    const base = globRoot(state.config.tickets);
+    state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, onChange() {
+      clearTimeout(state.timer);
+      state.timer = setTimeout(async () => {
+        try {
+          state.current = await scan({ root: state.root, config: state.config, warnings: state.warnings, version: pkg.version });
+          for (const client of state.clients) client.write(`data: ${JSON.stringify(state.current)}\n\n`);
+        } catch (error) { process.stderr.write(`  scan failed: ${error.message}\n`); }
+      }, DEBOUNCE_MS);
+    } });
+    if (state.watcher.ready) await state.watcher.ready;
+  }
+  if (options.quiet !== true) (options.print || ((text) => process.stdout.write(text)))(`  serving ${url}\n`);
+  if (options.open !== false) (options.opener || openInBrowser)(url);
+  return { url, port: bound, server, async close() {
+    for (const state of states) { clearTimeout(state.timer); state.watcher.close(); for (const client of state.clients) client.end(); }
+    await new Promise((closed) => server.close(closed));
+  } };
+}
+
+export async function serve({ root, config, options = {}, payload, warnings = [], boards = null }) {
+  if (boards) return serveBoards(boards, options);
   let current = payload;
   let bound = 0;
   const clients = new Set();

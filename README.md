@@ -98,6 +98,13 @@ monitor while an agent works the tickets underneath you, and the cards move on t
 npx scratchboard --serve
 ```
 
+To serve several independent checkouts, create a JSON array of checkout root paths in display
+order, then run `npx scratchboard --serve --repositories ./boards.json`. Paths may be absolute
+or relative to the JSON file. Each checkout uses its own `scratchboard.json` or autodetection.
+The repository list applies only to live serving; `--scan` and standalone exports remain
+single-repository commands.
+
+
 <!-- IMAGE SLOT 3: animated capture of a live reload.
      File: assets/live-reload.gif
      Intended size: 1200x750, under 8 MB so GitHub plays it inline.
