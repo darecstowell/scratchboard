@@ -83,12 +83,16 @@ as usual, and `--config <path>` selects the session file explicitly.
 }
 ```
 
-Each `root` names a Git checkout root. Paths can be absolute or relative to the session file's
-directory.
-The switcher follows list order and opens the first available board. An inline `config` accepts
-ordinary board settings and uses detection to fill gaps. Its ticket glob and custom parser path
-are relative to that board's root. An entry with only `root` uses the standalone
-`scratchboard.json` there, or autodetection if the file is absent or is the session config itself.
+Each `root` names an existing local directory. Use a checkout root, a subdirectory inside a
+checkout, or a directory outside Git. Paths can be absolute or relative to the session file's
+directory. A listed child board's files and updates stay out of its parent board. Ticket dates
+use Git history where available and file modification times elsewhere.
+
+The switcher follows list order and opens the first available board. An inline `config` replaces
+the board's standalone config for the session. It accepts ordinary board settings and uses
+detection to fill gaps. Its ticket glob and custom parser path are relative to the board root.
+An entry with only `root` uses the standalone `scratchboard.json` there, or autodetection if the
+file is absent or is the session config itself.
 
 Unavailable boards appear in the switcher with a reason. The server requires at least one
 available board. Restart to apply session config changes or retry an unavailable board. Use a

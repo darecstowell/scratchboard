@@ -1,7 +1,6 @@
 import { basename, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { CONFIG_NAME, resolveRoot } from "./root.mjs";
 import { readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
@@ -85,16 +84,14 @@ async function sessionBoards({ configPath, raw }) {
   const boards = [];
   for (const entry of entries) {
     const root = resolve(dirname(configPath), entry.root);
-    let actual;
     try {
-      const candidate = await realpath(root);
-      const gitRoot = execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (await realpath(gitRoot) !== candidate) throw new Error("path is not a checkout root");
-      actual = candidate;
+      const actual = await realpath(root);
+      if (!(await stat(actual)).isDirectory()) throw new Error("path is not a directory");
       boards.push({ root, actual });
     } catch (error) {
-      const reason = error.code === "ENOENT" ? "checkout not found" : error.message;
-      boards.push({ root, reason, actual });
+      const reason = error.code === "ENOENT" ? "directory not found"
+        : error.code === "ENOTDIR" ? "path is not a directory" : error.message;
+      boards.push({ root, reason });
     }
   }
   for (const [index, item] of boards.entries()) {
@@ -133,7 +130,7 @@ export async function board(options) {
     if (!live) throw new Error(`${source.configPath}: live session config requires --serve without --scan or --out`);
     const boards = await sessionBoards(source);
     if (!boards.some((item) => item.config)) {
-      throw new Error(`no available checkout boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
+      throw new Error(`no available boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
     }
     for (const item of boards) {
       const message = item.payload && notice(item.payload);

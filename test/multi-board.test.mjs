@@ -1,7 +1,7 @@
 import { test, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
@@ -42,12 +42,52 @@ async function launch(t, cwd, args = []) {
   return { base, get errors() { return errors; } };
 }
 
-async function checkout(root, title) {
+async function writeBoard(root, title) {
   await mkdir(join(root, 'tickets', 'todo'), { recursive: true });
-  execFileSync('git', ['init', '-q', root]);
   await writeFile(join(root, 'tickets', 'todo', '1-one.md'), `---\ntitle: ${title} ticket\n---\n# ${title} ticket\n`);
   await writeFile(join(root, 'scratchboard.json'), JSON.stringify({ title, tickets: 'tickets/**/*.md', format: 'yaml-frontmatter', idPattern: '^(\\d+)-', lanes: [{name:'Todo', match:{path:'tickets/todo/**'}}] }));
 }
+
+async function checkout(root, title) {
+  await writeBoard(root, title);
+  execFileSync('git', ['init', '-q', root]);
+}
+
+test('plain directories and checkout subdirectories serve tickets with local dates', async (t) => {
+  const dir = await writeRepo(t);
+  const plain = join(dir, 'plain');
+  const repository = join(dir, 'repository');
+  const nested = join(repository, 'nested');
+  await writeBoard(plain, 'Plain');
+  await checkout(repository, 'Outer');
+  await writeBoard(nested, 'Nested');
+  const ticketPath = 'tickets/todo/1-one.md';
+  const commitDate = new Date(2020, 3, 12, 12).toISOString();
+  execFileSync('git', ['-C', repository, 'add', '.']);
+  execFileSync('git', ['-C', repository, '-c', 'user.name=Scratchboard Test', '-c', 'user.email=scratchboard@example.test', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture'], {
+    env: { ...process.env, GIT_AUTHOR_DATE: commitDate, GIT_COMMITTER_DATE: commitDate },
+  });
+  const mtime = new Date(2023, 6, 9, 12);
+  await utimes(join(plain, ticketPath), mtime, mtime);
+  await utimes(join(nested, ticketPath), mtime, mtime);
+  const session = join(dir, 'live.json');
+  await writeSession(session, ['plain', nested]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
+
+  for (const [route, expectedTitle, source, date] of [
+    ['/', 'Plain ticket', 'mtime', '2023-07-09'],
+    ['/boards/1', 'Nested ticket', 'git', '2020-04-12'],
+  ]) {
+    const response = await fetch(new URL(route, base));
+    assert.equal(response.status, 200);
+    const page = await response.text();
+    const data = page.match(/<script type="application\/json" id="payload">([^<]+)<\/script>/);
+    assert.ok(data, `missing board payload at ${route}`);
+    const payload = JSON.parse(data[1]);
+    assert.deepEqual(payload.tickets.map(({ id, title, path, date_source, created, updated }) =>
+      [id, title, path, date_source, created, updated]), [['1', expectedTitle, ticketPath, source, date, date]]);
+  }
+});
 
 test('one live server switches between ordered checkout boards', async (t) => {
   const dir = await writeRepo(t);
@@ -198,21 +238,22 @@ test('edits reach only the event stream for their board', async (t) => {
   assert.ok(beta.at(-1).warnings.every(warning => !warning.reason.includes('alphaOnlyWarning')));
 });
 
-test('unavailable checkouts remain visible while the first healthy board opens', async (t) => {
+test('unavailable roots remain visible while the first healthy board opens', async (t) => {
   const dir = await writeRepo(t);
   const healthy = join(dir, 'healthy');
   await checkout(healthy, 'Healthy');
-  await mkdir(join(healthy, 'nested'));
+  await writeFile(join(dir, 'not-a-directory'), 'A board root must be a directory.');
   const session = join(dir, 'live.json');
-  await writeSession(session, ['missing', 'healthy/nested', 'healthy']);
+  await writeSession(session, ['missing', 'not-a-directory', 'healthy']);
   const { base } = await launch(t, process.cwd(), ['--config', session]);
   const page = await (await fetch(base)).text();
   assert.match(page, /Healthy ticket/);
-  assert.ok(page.indexOf('missing') < page.indexOf('nested'));
-  assert.ok(page.indexOf('nested') < page.indexOf('Healthy'));
-  assert.match(page, /path is not a checkout root/);
-  assert.match(page, /checkout not found/);
+  assert.ok(page.indexOf('missing') < page.indexOf('not-a-directory'));
+  assert.ok(page.indexOf('not-a-directory') < page.indexOf('Healthy'));
+  assert.match(page, /path is not a directory/);
+  assert.match(page, /directory not found/);
   assert.equal((await fetch(new URL('/boards/0', base))).status, 404);
+  assert.equal((await fetch(new URL('/boards/1', base))).status, 404);
 });
 
 
@@ -236,15 +277,15 @@ test('switcher distinguishes duplicate titles and uses the directory name as fal
   assert.ok(page.includes(`>fallback-name <small>${fallback}</small></a>`));
 });
 
-test('all unavailable checkouts report each path and reason', async (t) => {
-  const dir = await writeRepo(t);
+test('all unavailable boards report each path and reason', async (t) => {
+  const dir = await writeRepo(t, { 'not-a-directory': 'A board root must be a directory.' });
   const session = join(dir, 'live.json');
-  await writeSession(session, ['missing-one', 'missing-two']);
+  await writeSession(session, ['missing', 'not-a-directory']);
   const { code, errors } = await runCli(dir, ['--serve', '--no-open', '--config', 'live.json']);
   assert.equal(code, 1);
-  assert.ok(errors.includes(join(dir, 'missing-one')));
-  assert.ok(errors.includes(join(dir, 'missing-two')));
-  assert.match(errors, /checkout not found/);
+  assert.match(errors, /no available boards/);
+  assert.ok(errors.includes(`${join(dir, 'missing')}: directory not found`));
+  assert.ok(errors.includes(`${join(dir, 'not-a-directory')}: path is not a directory`));
 });
 
 test('startup warnings include the affected checkout path', async (t) => {
@@ -266,12 +307,12 @@ test('startup warnings include the affected checkout path', async (t) => {
   assert.ok(server.errors.includes('unknownSetting'));
 });
 
-test('nested Git checkouts keep scans and live notifications independent', async (t) => {
+test('a checkout subdirectory keeps its scan and notifications independent of its parent', async (t) => {
   const dir = await writeRepo(t);
   const parent = join(dir, 'parent');
   const nested = join(parent, `nested-${'x'.repeat(160)}`);
   await checkout(parent, 'Parent $$ board');
-  await checkout(nested, 'Nested');
+  await writeBoard(nested, 'Nested');
   const configPath = join(parent, 'scratchboard.json');
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   config.tickets = '**/*.md';
@@ -318,13 +359,12 @@ test('nested Git checkouts keep scans and live notifications independent', async
   assert.equal(result, 'quiet');
 });
 
-test('autodetection respects nested checkout boundaries', async (t) => {
+test('autodetection excludes a listed child of a plain directory', async (t) => {
   const dir = await writeRepo(t);
   const parent = join(dir, 'parent');
   const nested = join(parent, 'nested');
   for (const [root, tracker, count, label] of [[parent, 'tracker', 3, 'Parent'], [nested, '.scratch', 6, 'Child']]) {
     await mkdir(join(root, tracker, 'todo'), { recursive: true });
-    execFileSync('git', ['init', '-q', root]);
     for (let id = 1; id <= count; id++) {
       await writeFile(join(root, tracker, 'todo', `${id}-item.md`), `---\ntitle: ${label} ${id}\n---\n# ${label} ${id}\n`);
     }
