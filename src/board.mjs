@@ -76,6 +76,7 @@ async function sessionBoards({ configPath, raw }) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new Error(`${configPath}: boards[${index}] must be an object`);
     }
+    if (entry.root === undefined && entries.length === 1) continue;
     if (typeof entry.root !== "string" || !entry.root.trim()) {
       throw new Error(`${configPath}: boards[${index}].root must be a non-empty string`);
     }
@@ -89,7 +90,7 @@ async function sessionBoards({ configPath, raw }) {
   /** @type {SessionBoard[]} */
   const boards = [];
   for (const [index, entry] of entries.entries()) {
-    const root = resolve(dirname(configPath), entry.root);
+    const root = resolve(dirname(configPath), entry.root ?? ".");
     const warnings = unknownSessionKeys(entry, ["root", "config"], `boards[${index}]`);
     try {
       const actual = await realpath(root);
@@ -129,26 +130,39 @@ export async function board(options) {
   if (live && !source.readable) {
     throw new Error(`${source.configPath}: ${source.warnings[0].reason}`);
   }
+  let resolved;
   if (source.session) {
-    if (!live) throw new Error(`${source.configPath}: live session config requires --serve without --scan or --out`);
+    if (Array.isArray(source.raw.boards) && source.raw.boards.length > 1 && !live) {
+      throw new Error(
+        `${source.configPath}: ${source.raw.boards.length} boards require --serve without --scan or --out; scan and export need a one-board config`
+      );
+    }
     const boards = await sessionBoards(source);
-    for (const item of boards) {
-      if (item.payload) {
-        const message = notice(item.payload);
-        if (message) process.stderr.write(`${item.root}:\n${message}`);
-      } else {
-        for (const warning of item.warnings) {
-          process.stderr.write(`  ${source.configPath} ${warning.path}: ${warning.reason}\n`);
+    if (boards.length === 1) {
+      const [only] = boards;
+      if (!only.config) throw new Error(`${source.configPath}: ${only.root}: ${only.reason}`);
+      resolved = only;
+    } else {
+      for (const item of boards) {
+        if (item.payload) {
+          const message = notice(item.payload);
+          if (message) process.stderr.write(`${item.root}:\n${message}`);
+        } else {
+          for (const warning of item.warnings) {
+            process.stderr.write(`  ${source.configPath} ${warning.path}: ${warning.reason}\n`);
+          }
         }
       }
+      if (!boards.some((item) => item.config)) {
+        throw new Error(`no available boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
+      }
+      const { serveBoards } = await import("./serve.mjs");
+      return serveBoards(boards, options);
     }
-    if (!boards.some((item) => item.config)) {
-      throw new Error(`no available boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
-    }
-    const { serveBoards } = await import("./serve.mjs");
-    return serveBoards(boards, options);
   }
-  const { root, configPath, config, warnings, report } = await completeBoard(options, source);
+  const { root, configPath, config, warnings, report } = resolved
+    ? { ...resolved, configPath: source.configPath }
+    : await completeBoard(options, source);
   if (!config) {
     process.stderr.write(failure(report));
     process.exitCode = 1;
@@ -162,7 +176,8 @@ export async function board(options) {
     return;
   }
 
-  process.stderr.write(notice(payload));
+  const message = notice(payload);
+  if (message) process.stderr.write(resolved ? `${root}:\n${message}` : message);
 
   if (options.serve) {
     const { serve } = await import("./serve.mjs");

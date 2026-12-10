@@ -114,8 +114,11 @@ Run `npx scratchboard --serve` from the directory with that config, or select th
 `--config <path>`. Paths may be absolute or relative to the session config. The first available
 board opens. An inline `config` sets the board's options for the session, with detection filling
 gaps. A root-only entry uses autodetection for every setting. A `scratchboard.json` inside a
-listed directory is ignored, so the session file alone decides each board's settings. Use a
-standalone board config with `init`, `--scan`, or HTML export.
+listed directory is ignored, so the session file alone decides each board's settings.
+
+A file with one entry works with `--serve`, `--scan`, and HTML export, and its `root` defaults
+to the directory holding the file. A file with several entries needs `--serve`, and scan and
+export reject it. `init` still needs a flat board config.
 
 
 <!-- IMAGE SLOT 3: animated capture of a live reload.

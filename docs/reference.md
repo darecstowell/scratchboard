@@ -83,6 +83,13 @@ as usual, and `--config <path>` selects the session file explicitly.
 }
 ```
 
+A file with one entry is a one-board array. It supports `--serve`, `--scan`, and HTML export
+with the same settings, and `--serve` shows that board without a switcher. Its `root` may be
+omitted or set to `.` to use the directory holding the file, so `{ "boards": [{}] }` is a
+complete config. A file with several entries needs `--serve`, and every entry needs an explicit
+`root`. `--scan` and HTML export reject it with an error that says so. A flat config with no
+`boards` list keeps working for every command.
+
 Each `root` names an existing local directory. Use a checkout root, a subdirectory inside a
 checkout, or a directory outside Git. Paths can be absolute or relative to the session file's
 directory. A listed child board's files and updates stay out of its parent board. Ticket dates
@@ -95,8 +102,8 @@ against that board's root. Its ticket glob and custom parser path are relative t
 An entry with only `root` is a root-only entry and uses detection for every setting.
 
 Unavailable boards appear in the switcher with a reason. The server requires at least one
-available board. Restart to apply session config changes or retry an unavailable board. Use a
-standalone board config for `init`, `--scan`, or HTML export.
+available board. Restart to apply session config changes or retry an unavailable board. `init` still needs a
+flat board config.
 
 ## Config file
 
