@@ -5,7 +5,7 @@ status: ready-for-agent
 
 # Switch between configured repository boards
 
-Implement the live-mode repository list, exact checkout root validation, board URLs and ordered switcher in [the spec](../spec.md). Preserve single-repository commands and each board's configuration and views.
+Implement the live-mode repository list, exact checkout root validation, board URLs and ordered switcher in [the spec](../docs/specs/live-repository-boards.md). Preserve single-repository commands and each board's configuration and views.
 
 Blocked by: none
 

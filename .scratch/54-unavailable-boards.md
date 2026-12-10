@@ -5,9 +5,9 @@ status: ready-for-agent
 
 # Keep healthy boards available on checkout failure
 
-Implement unavailable checkout handling in [the spec](../spec.md).
+Implement unavailable checkout handling in [the spec](../docs/specs/live-repository-boards.md).
 
-Blocked by: 01
+Blocked by: 52
 
 ## Done when
 

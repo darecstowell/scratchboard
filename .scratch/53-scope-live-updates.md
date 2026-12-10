@@ -5,9 +5,9 @@ status: ready-for-agent
 
 # Scope live updates per board
 
-Implement the live update isolation in [the spec](../spec.md), reusing the existing watch and event-stream mechanisms.
+Implement the live update isolation in [the spec](../docs/specs/live-repository-boards.md), reusing the existing watch and event-stream mechanisms.
 
-Blocked by: 01
+Blocked by: 52
 
 ## Done when
 
