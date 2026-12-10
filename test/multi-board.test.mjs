@@ -356,3 +356,69 @@ test('a board beside its session config uses autodetection', async (t) => {
   assert.match(page, /Detected two/);
   assert.match(page, /Detected three/);
 });
+
+test('full and partial inline settings customize each live board independently', async (t) => {
+  const dir = await writeRepo(t);
+  const partial = join(dir, 'partial');
+  const full = join(dir, 'full');
+  await checkout(partial, 'Standalone');
+  await checkout(full, 'Other standalone');
+  await mkdir(join(partial, '.scratch', 'active'), { recursive: true });
+  await mkdir(join(partial, 'tracker'), { recursive: true });
+  for (let id = 1; id <= 3; id++) {
+    await writeFile(join(partial, '.scratch', 'active', `${id}-decoy.md`), `---\ntitle: Decoy ${id}\n---\n# Decoy ${id}\n`);
+    await writeFile(join(partial, 'tracker', `${id}-item.md`), `# Inline ticket ${id}\n\nStatus: active\n`);
+  }
+  await mkdir(join(full, 'tasks'), { recursive: true });
+  await writeFile(join(full, 'tasks', '1-custom.md'), 'Custom parser ticket\n');
+  await writeFile(join(full, 'reader.mjs'), `
+    export function parse(path, text) {
+      return { title: text.trim(), fields: { severity: 'high' } };
+    }
+  `);
+  const session = join(dir, 'live.json');
+  await writeFile(session, JSON.stringify({ boards: [
+    { root: 'partial', config: {
+      title: 'Inline board',
+      tickets: 'tracker/**/*.md',
+      format: 'unrecognized',
+      inlineOnlyWarning: true,
+    } },
+    { root: 'full', config: {
+      title: 'Parser board',
+      tickets: 'tasks/**/*.md',
+      parser: './reader.mjs',
+      idPattern: '^(\\d+)-',
+      lanes: [{ name: 'Custom lane', match: { path: 'tasks/**' } }],
+      facets: ['severity'],
+    } },
+  ] }));
+
+  const { base, errors } = await launch(t, process.cwd(), ['--config', session]);
+  async function loadPayload(path) {
+    const response = await fetch(new URL(path, base));
+    assert.equal(response.status, 200);
+    const page = await response.text();
+    return JSON.parse(page.match(/<script type="application\/json" id="payload">([^]*?)<\/script>/)[1]);
+  }
+  const detected = await loadPayload('/');
+  assert.equal(detected.title, 'Inline board');
+  assert.equal(detected.format, 'key-value-block');
+  assert.deepEqual(detected.lanes.map(lane => lane.name), ['All']);
+  assert.deepEqual(detected.tickets.map(({ id, title }) => [id, title]).sort(), [
+    ['1', 'Inline ticket 1'], ['2', 'Inline ticket 2'], ['3', 'Inline ticket 3'],
+  ]);
+  assert.ok(errors.includes(partial));
+  assert.ok(detected.warnings.some(warning => warning.reason.includes('unknown format "unrecognized"')));
+  assert.ok(detected.warnings.some(warning => warning.reason.includes('unknown key "inlineOnlyWarning"')));
+
+  const customized = await loadPayload('/boards/1');
+  assert.equal(customized.title, 'Parser board');
+  assert.equal(customized.format, 'parser:./reader.mjs');
+  assert.deepEqual(customized.lanes.map(lane => lane.name), ['Custom lane']);
+  assert.deepEqual(customized.facetConfig, [{ field: 'severity' }]);
+  assert.deepEqual(customized.tickets.map(({ id, path, title }) => [id, path, title]), [
+    ['1', 'tasks/1-custom.md', 'Custom parser ticket'],
+  ]);
+  assert.ok(customized.warnings.every(warning => !warning.reason.includes('inlineOnlyWarning')));
+});

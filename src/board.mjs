@@ -3,14 +3,17 @@ import { realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { CONFIG_NAME, resolveRoot } from "./root.mjs";
-import { readConfig } from "./config.mjs";
+import { readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
 
-function readBoardSource({ root, configPath }) {
+function readBoardSource({ root, configPath, inline = undefined }) {
   const warnings = [];
-  return { root, configPath, warnings, ...readConfig(configPath, warnings) };
+  const source = inline
+    ? { raw: inline, config: validate(inline, warnings), readable: true, session: false }
+    : readConfig(configPath, warnings);
+  return { root, configPath, warnings, ...source };
 }
 
 export async function resolveBoard(options) {
@@ -94,7 +97,7 @@ async function sessionBoards({ configPath, raw }) {
       boards.push({ root, reason, actual });
     }
   }
-  for (const item of boards) {
+  for (const [index, item] of boards.entries()) {
     if (!item.actual) continue;
     item.excludedRoots = boards.filter((other) => {
       if (!other.actual || other === item) return false;
@@ -102,11 +105,13 @@ async function sessionBoards({ configPath, raw }) {
       return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
     }).map((other) => join(item.root, relative(item.actual, other.actual)));
     try {
+      const inline = entries[index].config;
       const standalonePath = join(item.root, CONFIG_NAME);
-      const localConfigPath = existsSync(standalonePath) && await realpath(standalonePath) !== sessionPath
+      const localConfigPath = !inline && existsSync(standalonePath) && await realpath(standalonePath) !== sessionPath
         ? standalonePath : null;
-      const source = readBoardSource({ root: item.root, configPath: localConfigPath });
-      const resolved = await completeBoard({ excludedRoots: item.excludedRoots }, source);
+      const source = readBoardSource({ root: item.root, configPath: inline ? configPath : localConfigPath, inline });
+      const options = { excludedRoots: item.excludedRoots, tickets: inline ? source.config.tickets : undefined };
+      const resolved = await completeBoard(options, source);
       if (!resolved.config) throw new Error("could not detect a board");
       Object.assign(item, resolved);
       item.payload = await scan({ ...item, version: pkg.version });

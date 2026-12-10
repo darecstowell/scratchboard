@@ -105,15 +105,16 @@ in the order you want them to appear.
 {
   "boards": [
     { "root": "../backend" },
-    { "root": "../frontend" }
+    { "root": "../frontend", "config": { "title": "Frontend tickets" } }
   ]
 }
 ```
 
 Run `npx scratchboard --serve` from the directory with that config, or select the file with
-`--config <path>`. Paths may be absolute or relative to the session config. Each board uses
-its own `scratchboard.json` or autodetection, and the first available board opens. Use a
-standalone board config with `init`, `--scan`, or HTML export.
+`--config <path>`. Paths may be absolute or relative to the session config. The first available
+board opens. An inline `config` sets the board's options for the session, with detection filling
+gaps. A root-only entry uses its own `scratchboard.json` or autodetection. Use a standalone
+board config with `init`, `--scan`, or HTML export.
 
 
 <!-- IMAGE SLOT 3: animated capture of a live reload.
