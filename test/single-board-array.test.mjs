@@ -1,27 +1,9 @@
-import { test, writeRepo } from './context.mjs';
+import { SETTINGS, cli, run, test, tracker, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const cli = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
-
-const SETTINGS = {
-  tickets: 'tickets/**/*.md',
-  format: 'yaml-frontmatter',
-  lanes: [{ name: 'Todo', match: { path: 'tickets/todo/**' } }],
-};
-
-const tracker = (prefix, title) => ({
-  [`${prefix}tickets/todo/1-one.md`]: `---\ntitle: ${title} ticket\n---\n# ${title} ticket\n`,
-});
-
-function run(cwd, args) {
-  const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' });
-  return { code: result.status, out: result.stdout, errors: result.stderr };
-}
 
 const titles = (payload) => payload.tickets.map(one => one.title);
 
@@ -103,6 +85,19 @@ test('scan, export, and live view of a one-board array agree on the board', asyn
   assert.deepEqual(titles(live), titles(payload));
   assert.equal(live.title, payload.title);
   assert.doesNotMatch(await (await fetch(base)).text(), /href="\/boards\//, 'no switcher for one board');
+});
+
+test('serving a one-board array gives the plain single-board view and event stream', async (t) => {
+  const dir = await writeRepo(t, tracker('', 'Plain'));
+  await writeFile(join(dir, 'scratchboard.json'), JSON.stringify({ boards: [{ config: SETTINGS }] }));
+  const base = await launch(t, dir, []);
+  assert.doesNotMatch(await (await fetch(base)).text(), /Live boards|\/boards\//);
+  assert.equal((await fetch(new URL('/boards/0', base))).status, 404);
+  assert.equal((await fetch(new URL('/boards/0/events', base))).status, 404);
+  const events = await fetch(new URL('/events', base));
+  assert.equal(events.status, 200);
+  assert.match(events.headers.get('content-type'), /text\/event-stream/);
+  await events.body.cancel();
 });
 
 test('a root-only one-board entry uses detection for scan', async (t) => {

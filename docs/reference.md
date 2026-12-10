@@ -22,12 +22,12 @@ Everything scratchboard reads and every option it takes. The [README](../README.
 Every command resolves a root first, and every glob is relative to it.
 
 1. `--config <path>` names the config, and the directory holding it becomes the root.
-2. Otherwise the nearest parent directory holding `scratchboard.json`.
+2. Otherwise a `scratchboard.json` in the current directory. Parent directories are never searched.
 3. Then the nearest parent directory holding `.git`.
 4. Then the current directory.
 
-`--config` overrides the search. For a standalone board config, its directory becomes the
-root. For a live session config, its directory is the base for relative board roots.
+A flat board config, and a one-board file with no `root`, take the directory holding the file as
+the root. A `boards` list resolves each `root` against that directory.
 
 ## CLI
 
@@ -35,7 +35,7 @@ root. For a live session config, its directory is the base for relative board ro
 scratchboard                      bake to temp, open, exit
 scratchboard --serve              serve and watch a board or live session
 scratchboard --out <path>         write the baked HTML here instead of temp
-scratchboard --config <path>      use this board or live session config
+scratchboard --config <path>      use this config, else ./scratchboard.json only
 scratchboard --port <n>           serve mode, default 8787, walks up on conflict
 scratchboard --no-open            do not launch a browser
 scratchboard --scan               print the JSON payload to stdout, exit
@@ -60,7 +60,8 @@ change it re-scans and pushes a new payload, and the page re-renders in place: l
 positions, the search box, and an open ticket all survive. If the ticket you have open is gone
 from the new scan, the board says so rather than leaving a stale copy on screen.
 
-**`init`.** Runs detection and writes `scratchboard.json` at the root. In a terminal it asks you
+**`init`.** Runs detection and writes `scratchboard.json` in the current directory, as a
+one-board file whose `root` points at the detected root when that differs. In a terminal it asks you
 to confirm the ticket glob and the format, prints the lanes and facets it proposes, and asks
 whether to keep the facets. `--yes` and any non-interactive run skip all of that. It fills only
 the keys the config is missing, so a second run leaves your lanes alone. The file is written to
@@ -102,12 +103,14 @@ against that board's root. Its ticket glob and custom parser path are relative t
 An entry with only `root` is a root-only entry and uses detection for every setting.
 
 Unavailable boards appear in the switcher with a reason. The server requires at least one
-available board. Restart to apply session config changes or retry an unavailable board. `init` still needs a
-flat board config.
+available board. Restart to apply session config changes or retry an unavailable board. `init` updates a flat
+config or a one-entry file in place, keeping its `root` and any setting it does not know, and
+refuses a multi-entry file before writing.
 
 ## Config file
 
-`scratchboard.json` at the root. Every key is optional. Anything absent comes from detection.
+The settings of one board, in a flat `scratchboard.json` or in a one-board entry's `config`. Every
+key is optional. Anything absent comes from detection.
 
 | Key | Type | What it does |
 | --- | --- | --- |

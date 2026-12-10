@@ -26,11 +26,7 @@ function ascend(from, name) {
   }
 }
 
-/**
- * `--config` names the config and its directory becomes the root. Otherwise a config in the
- * starting directory wins, then the nearest ancestor holding `.git`, then the starting
- * directory. `startDir` is where a new config is saved.
- */
+/** `--config`, then a config in the starting directory, then the Git root, then the start. */
 export function resolveRoot(options = {}, cwd = process.cwd()) {
   const startDir = resolve(cwd);
   if (options.config) {

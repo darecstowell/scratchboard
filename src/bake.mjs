@@ -164,11 +164,17 @@ async function offerToSave({ root, report, configPath, startDir, say, prompt }) 
   const answer = await (prompt || ask)("\n? Save this as scratchboard.json so you can tune it? (y/N) ");
   if (!/^y(es)?$/i.test(answer)) return;
   const dir = startDir || root;
-  await writeFile(
-    join(dir, CONFIG_NAME),
-    `${JSON.stringify(newBoardsFile(dir, root, configFrom(report)), null, 2)}\n`,
-    { encoding: "utf8", flag: "wx" }
-  );
+  try {
+    await writeFile(
+      join(dir, CONFIG_NAME),
+      `${JSON.stringify(newBoardsFile(dir, root, configFrom(report)), null, 2)}\n`,
+      { encoding: "utf8", flag: "wx" }
+    );
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    say(`  ${CONFIG_NAME} already exists in ${dir}, so nothing was written\n`);
+    return;
+  }
   say(`  wrote ${CONFIG_NAME}\n`);
 }
 

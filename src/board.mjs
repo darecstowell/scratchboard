@@ -1,7 +1,7 @@
 import { basename, dirname, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathWithin, resolveRoot } from "./root.mjs";
-import { readConfig, validate } from "./config.mjs";
+import { boardEntries, readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
@@ -20,7 +20,7 @@ export async function resolveBoard(options) {
 
 /** Config wins key by key. Everything absent comes from detection. */
 async function completeBoard(options, { root, configPath, startDir, config, warnings, session }) {
-  if (session) throw new Error(`${configPath}: expected a standalone board config`);
+  if (session) throw new Error(`${configPath}: expected a flat board config, found a boards list`);
   // A named parser makes the preset irrelevant, so it satisfies the format requirement alone.
   const reads = config.format || config.parser;
   const complete = config.tickets && reads && config.lanes;
@@ -68,22 +68,7 @@ function unknownSessionKeys(raw, known, path) {
  *   payload?: Awaited<ReturnType<typeof scan>> } & Partial<Awaited<ReturnType<typeof completeBoard>>>} SessionBoard
  */
 async function sessionBoards({ configPath, raw }) {
-  const entries = raw.boards;
-  if (!Array.isArray(entries) || !entries.length) {
-    throw new Error(`${configPath}: boards must be a non-empty array`);
-  }
-  for (const [index, entry] of entries.entries()) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      throw new Error(`${configPath}: boards[${index}] must be an object`);
-    }
-    if (entry.root === undefined && entries.length === 1) continue;
-    if (typeof entry.root !== "string" || !entry.root.trim()) {
-      throw new Error(`${configPath}: boards[${index}].root must be a non-empty string`);
-    }
-    if (Object.hasOwn(entry, "config") && (!entry.config || typeof entry.config !== "object" || Array.isArray(entry.config))) {
-      throw new Error(`${configPath}: boards[${index}].config must be an object`);
-    }
-  }
+  const entries = boardEntries(raw, configPath, { rootOptional: Array.isArray(raw.boards) && raw.boards.length === 1 });
   for (const warning of unknownSessionKeys(raw, ["boards"], configPath)) {
     process.stderr.write(`  ${warning.path}: ${warning.reason}\n`);
   }

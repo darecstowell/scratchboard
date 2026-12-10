@@ -1,7 +1,17 @@
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test as runnerTest } from "node:test";
+import { fileURLToPath } from "node:url";
+
+export const cli = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
+
+export const SETTINGS = {
+  tickets: "tickets/**/*.md",
+  format: "yaml-frontmatter",
+  lanes: [{ name: "Todo", match: { path: "tickets/todo/**" } }],
+};
 
 const NOTHING = Symbol("nothing");
 
@@ -59,4 +69,13 @@ const field = ([key, value]) =>
 
 export function ticket(title, fields = {}, body = "Body.\n") {
   return `---\ntitle: ${title}\n${Object.entries(fields).map(field).join("")}---\n\n${body}`;
+}
+
+export const tracker = (prefix, title) => ({
+  [`${prefix}tickets/todo/1-one.md`]: `---\ntitle: ${title} ticket\n---\n# ${title} ticket\n`,
+});
+
+export function run(cwd, args) {
+  const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8" });
+  return { code: result.status, out: result.stdout, errors: result.stderr };
 }

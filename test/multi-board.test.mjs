@@ -1,13 +1,10 @@
-import { test, writeRepo } from './context.mjs';
+import { cli, test, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve as resolvePath } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { get } from 'node:http';
-
-const cli = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
 
 async function localConfig(base, root) {
   try {
