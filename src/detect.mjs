@@ -432,7 +432,8 @@ export const interactive = () => process.stdin.isTTY && process.stdout.isTTY;
 export async function init(options) {
   const { root, configPath } = resolveRoot(options);
   const warnings = [];
-  const { raw, config: existing, readable } = readConfig(configPath, warnings);
+  const { raw, config: existing, readable, session } = readConfig(configPath, warnings);
+  if (session) throw new Error(`${configPath}: live session config requires --serve`);
 
   if (!readable) {
     for (const warning of warnings) process.stderr.write(`✗ ${warning.path}: ${warning.reason}\n`);

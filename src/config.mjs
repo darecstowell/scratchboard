@@ -264,9 +264,9 @@ function unsupportedTokens(template) {
   return [...found];
 }
 
-/** `raw` is the file as written. Only a caller that rewrites the file needs it. */
+/** `raw` is the file as written. Session entries are resolved separately from board settings. */
 export function readConfig(configPath, warnings) {
-  const none = { raw: {}, config: {}, readable: true };
+  const none = { raw: {}, config: {}, readable: true, session: false };
   if (!configPath) return none;
   let text;
   try {
@@ -286,7 +286,8 @@ export function readConfig(configPath, warnings) {
     warnings.push({ path: "scratchboard.json", reason: "must hold a JSON object" });
     return { ...none, readable: false };
   }
-  return { raw, config: validate(raw, warnings), readable: true };
+  if (Object.hasOwn(raw, "boards")) return { ...none, raw, session: true };
+  return { ...none, raw, config: validate(raw, warnings) };
 }
 
 export function loadConfig(configPath, warnings) {

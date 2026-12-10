@@ -98,11 +98,22 @@ monitor while an agent works the tickets underneath you, and the cards move on t
 npx scratchboard --serve
 ```
 
-To serve several independent checkouts, create a JSON array of checkout root paths in display
-order, then run `npx scratchboard --serve --repositories ./boards.json`. Paths may be absolute
-or relative to the JSON file. Each checkout uses its own `scratchboard.json` or autodetection.
-The repository list applies only to live serving; `--scan` and standalone exports remain
-single-repository commands.
+To switch between independent boards on one server, put their roots in `scratchboard.json`
+in the order you want them to appear.
+
+```json
+{
+  "boards": [
+    { "root": "../backend" },
+    { "root": "../frontend" }
+  ]
+}
+```
+
+Run `npx scratchboard --serve` from the directory with that config, or select the file with
+`--config <path>`. Paths may be absolute or relative to the session config. Each board uses
+its own `scratchboard.json` or autodetection, and the first available board opens. Use a
+standalone board config with `init`, `--scan`, or HTML export.
 
 
 <!-- IMAGE SLOT 3: animated capture of a live reload.

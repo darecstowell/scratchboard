@@ -7,10 +7,9 @@ const pkg = JSON.parse(
 const HELP = `scratchboard ${pkg.version}
 
   scratchboard                      bake to temp, open, exit
-  scratchboard --serve              serve + watch + live reload
+  scratchboard --serve              serve and watch a board or live session
   scratchboard --out <path>         write the baked HTML here instead of temp
-  scratchboard --config <path>      use this config, and its directory as the root
-  scratchboard --repositories <path> list checkout roots for live mode
+  scratchboard --config <path>      use this board or live session config
   scratchboard --port <n>           serve mode, default 8787, walks up on conflict
   scratchboard --no-open            do not launch a browser
   scratchboard --scan               print the JSON payload to stdout, exit
@@ -21,7 +20,7 @@ const HELP = `scratchboard ${pkg.version}
     --yes                           accept detection, never prompt
 `;
 
-const VALUE_FLAGS = new Set(["--out", "--config", "--port", "--tickets", "--repositories"]);
+const VALUE_FLAGS = new Set(["--out", "--config", "--port", "--tickets"]);
 const BOOL_FLAGS = new Set([
   "--serve",
   "--no-open",
@@ -47,7 +46,6 @@ export function parseArgs(argv) {
     config: null,
     port: 8787,
     tickets: null,
-    repositories: null,
   };
 
   const rest = [...argv];
@@ -65,7 +63,6 @@ export function parseArgs(argv) {
       if (arg === "--out") opts.out = value;
       else if (arg === "--config") opts.config = value;
       else if (arg === "--tickets") opts.tickets = value;
-      else if (arg === "--repositories") opts.repositories = value;
       else if (arg === "--port") {
         const port = Number(value);
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -87,12 +84,6 @@ export function parseArgs(argv) {
   return opts;
 }
 
-export function validateRepositories(options) {
-  if (options.repositories && (options.command !== "board" || !options.serve || options.scan || options.out || options.config)) {
-    throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
-  }
-}
-
 export async function run(argv) {
   const opts = parseArgs(argv);
 
@@ -104,8 +95,6 @@ export async function run(argv) {
     process.stdout.write(`${pkg.version}\n`);
     return;
   }
-
-  validateRepositories(opts);
 
   if (opts.command === "init") {
     const { init } = await import("./detect.mjs");

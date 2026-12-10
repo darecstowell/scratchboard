@@ -26,17 +26,16 @@ Every command resolves a root first, and every glob is relative to it.
 3. Then the nearest parent directory holding `.git`.
 4. Then the current directory.
 
-`--config` overrides both the search and the root, which is how a monorepo with two ticket trees
-runs two boards.
+`--config` overrides the search. For a standalone board config, its directory becomes the
+root. For a live session config, its directory is the base for relative board roots.
 
 ## CLI
 
 ```
 scratchboard                      bake to temp, open, exit
-scratchboard --serve              serve + watch + live reload
+scratchboard --serve              serve and watch a board or live session
 scratchboard --out <path>         write the baked HTML here instead of temp
-scratchboard --config <path>      use this config, and its directory as the root
-scratchboard --repositories <path> list checkout roots for live mode
+scratchboard --config <path>      use this board or live session config
 scratchboard --port <n>           serve mode, default 8787, walks up on conflict
 scratchboard --no-open            do not launch a browser
 scratchboard --scan               print the JSON payload to stdout, exit
@@ -55,11 +54,6 @@ temp directory, mode `0600`, and opened. `--out <path>` writes it where you say 
 overwrites what is there. Only `--scan` writes to stdout, so every human line goes to stderr and
 the payload can be piped.
 
-**`--repositories <path>`.** With `--serve`, read a JSON array of Git checkout root paths in
-navigation order. Paths may be absolute or relative to the JSON file. The first available board
-opens, and each checkout uses its own `scratchboard.json` or autodetection. Restart to apply
-changes to the list. This option cannot be combined with `--scan`, `--out`, `--config`, or `init`.
-
 **`--serve`.** Binds `127.0.0.1` only. `--port` takes 1 to 65535, and when that port is busy it
 walks up, trying 40 ports in all. The port it prints is the port it bound. On a
 change it re-scans and pushes a new payload, and the page re-renders in place: lane scroll
@@ -74,6 +68,30 @@ a staging path and renamed, so a failed write cannot truncate the config you had
 
 After a zero-config run that found a board, scratchboard also offers to save the result once the
 board is already open. Answering no writes nothing.
+
+## Live session config
+
+A config with a `boards` list defines a live session. `--serve` discovers `scratchboard.json`
+as usual, and `--config <path>` selects the session file explicitly.
+
+```json
+{
+  "boards": [
+    { "root": "../backend" },
+    { "root": "../frontend" }
+  ]
+}
+```
+
+Each `root` names a Git checkout root. Paths can be absolute or relative to the session file's
+directory.
+The switcher follows list order and opens the first available board. Each board reads the
+standalone `scratchboard.json` at its root if present. Scratchboard uses autodetection if the
+file is missing or is the session config itself.
+
+Unavailable boards appear in the switcher with a reason. The server requires at least one
+available board. Restart to apply session config changes or retry an unavailable board. Use a
+standalone board config for `init`, `--scan`, or HTML export.
 
 ## Config file
 

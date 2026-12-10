@@ -1,11 +1,46 @@
-import { test } from './context.mjs';
+import { test, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { get } from 'node:http';
+
+const cli = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
+
+async function writeSession(path, roots) {
+  await writeFile(path, JSON.stringify({ boards: roots.map(root => ({ root })) }));
+}
+
+async function launch(t, cwd, args = []) {
+  const child = spawn(process.execPath, [cli, '--serve', '--no-open', ...args], { cwd });
+  const closed = once(child, 'close');
+  t.after(async () => {
+    child.kill();
+    await closed;
+  });
+  let output = '';
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const url = /http:\/\/127\.0\.0\.1:\d+\//;
+  const listening = new Promise((resolve) => {
+    child.stdout.on('data', chunk => {
+      output += chunk;
+      const match = output.match(url);
+      if (match) resolve(match[0]);
+    });
+  });
+  let timeout;
+  const base = await Promise.race([
+    listening,
+    closed.then(() => { throw new Error(`server exited: ${errors}`); }),
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error(`server did not start: ${errors}`)), 5000);
+    }),
+  ]).finally(() => clearTimeout(timeout));
+  return { base, get errors() { return errors; } };
+}
 
 async function checkout(root, title) {
   await mkdir(join(root, 'tickets', 'todo'), { recursive: true });
@@ -15,49 +50,81 @@ async function checkout(root, title) {
 }
 
 test('one live server switches between ordered checkout boards', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-multi-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await writeRepo(t);
   const first = join(dir, 'first');
   const second = join(dir, 'second');
   await checkout(first, 'Alpha');
   await checkout(second, 'Beta');
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify(['first', second]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list], { cwd: process.cwd() });
-  t.after(() => child.kill());
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error('server exited'); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'scratchboard.json');
+  await writeSession(session, ['first', second]);
+  await mkdir(join(first, 'tickets', 'exporter', 'issues'), { recursive: true });
+  await writeFile(join(first, 'tickets', 'exporter', 'spec.md'), '# Alpha exporter\n\nRead the [build ticket](issues/01-build.md).\n');
+  await writeFile(join(first, 'tickets', 'exporter', 'issues', '01-build.md'), '# Build the Alpha exporter\n');
+  const { base } = await launch(t, dir);
   const page = await (await fetch(base)).text();
   assert.match(page, /Alpha ticket/);
+  assert.match(page, /Build the Alpha exporter/);
+  assert.match(page, /Read the \[build ticket\]\(issues\/01-build\.md\)/);
   assert.doesNotMatch(page, /Beta ticket/);
-  assert.ok(page.indexOf('Alpha') < page.indexOf('Beta'));
+  assert.ok(page.indexOf('href="/boards/0" aria-current="page"') < page.indexOf('href="/boards/1"'));
   const other = await (await fetch(new URL('/boards/1', base))).text();
   assert.match(other, /Beta ticket/);
-  assert.doesNotMatch(other, /Alpha ticket/);
+  assert.match(other, /href="\/boards\/1" aria-current="page"/);
+  assert.doesNotMatch(other, /Alpha ticket|Alpha exporter/);
 });
 
-test('a malformed repository list reports a launch error', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-invalid-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, '{invalid');
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  let error = '';
-  child.stderr.on('data', chunk => { error += chunk; });
+async function runCli(cwd, args) {
+  const child = spawn(process.execPath, [cli, ...args], { cwd });
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
   const [code] = await once(child, 'close');
-  assert.equal(code, 1);
-  assert.match(error, /cannot read repository list/);
-  assert.ok(error.includes(list));
+  return { code, errors };
+}
+
+test('a malformed live session config reports its path and reason', async (t) => {
+  const dir = await writeRepo(t);
+  const session = join(dir, 'live.json');
+  for (const [contents, reason] of [
+    ['{invalid', /is not valid JSON/],
+    ['{"boards":null}', /boards must be a non-empty array/],
+    ['{"boards":[]}', /boards must be a non-empty array/],
+    ['{"boards":[{"root":""}]}', /boards\[0\]\.root must be a non-empty string/],
+    ['{"boards":["first"]}', /boards\[0\] must be an object/],
+    ['{"boards":[{"root":"first","config":[]}]}', /boards\[0\]\.config must be an object/],
+  ]) {
+    await writeFile(session, contents);
+    const { code, errors } = await runCli(dir, ['--serve', '--no-open', '--config', 'live.json']);
+    assert.equal(code, 1, contents);
+    assert.match(errors, reason);
+    assert.ok(errors.includes(session));
+  }
 });
 
+test('a live session config is rejected by single-board commands', async (t) => {
+  const dir = await writeRepo(t);
+  const session = join(dir, 'scratchboard.json');
+  const contents = JSON.stringify({ boards: [{ root: '.' }] });
+  await writeFile(session, contents);
+  for (const args of [
+    ['init', '--yes'], ['--scan'], ['--no-open'], ['--out', 'board.html'],
+    ['--serve', '--scan'], ['--serve', '--out', 'board.html'], ['init', '--serve', '--yes'],
+  ]) {
+    const { code, errors } = await runCli(dir, args);
+    assert.equal(code, 1, args.join(' '));
+    assert.match(errors, /live session config requires --serve/);
+    assert.ok(errors.includes(session));
+  }
+  assert.equal(await readFile(session, 'utf8'), contents);
+});
 
-test('edits reach only the event stream for their checkout', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-streams-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+test('the CLI rejects the retired --repositories flag', async () => {
+  const { code, errors } = await runCli(process.cwd(), ['--serve', '--no-open', '--repositories', 'boards.json']);
+  assert.equal(code, 1);
+  assert.match(errors, /unknown flag: --repositories/);
+});
+
+test('edits reach only the event stream for their board', async (t) => {
+  const dir = await writeRepo(t);
   const first = join(dir, 'first');
   const second = join(dir, 'second');
   await checkout(first, 'Alpha');
@@ -72,16 +139,9 @@ test('edits reach only the event stream for their checkout', async (t) => {
     await writeFile(join(root, base, 'effort', 'map.md'), `# ${title}\n`);
     await writeFile(join(root, base, 'effort', 'issues', '01-decision.md'), `# ${title} decision\n`);
   }
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify([first, second]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error('server exited'); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'live.json');
+  await writeSession(session, [first, second]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
   const alphaPage = await (await fetch(new URL('/boards/0', base))).text();
   const betaPage = await (await fetch(new URL('/boards/1', base))).text();
   assert.match(alphaPage, /Alpha effort decision/);
@@ -139,23 +199,13 @@ test('edits reach only the event stream for their checkout', async (t) => {
 });
 
 test('unavailable checkouts remain visible while the first healthy board opens', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-unavailable-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await writeRepo(t);
   const healthy = join(dir, 'healthy');
   await checkout(healthy, 'Healthy');
   await mkdir(join(healthy, 'nested'));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify(['missing', 'healthy/nested', 'healthy']));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let output = '';
-  let errors = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { errors += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error(`server exited: ${errors}`); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'live.json');
+  await writeSession(session, ['missing', 'healthy/nested', 'healthy']);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
   const page = await (await fetch(base)).text();
   assert.match(page, /Healthy ticket/);
   assert.ok(page.indexOf('missing') < page.indexOf('nested'));
@@ -166,9 +216,8 @@ test('unavailable checkouts remain visible while the first healthy board opens',
 });
 
 
-test('switcher distinguishes duplicate titles and uses the checkout name as fallback', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-titles-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+test('switcher distinguishes duplicate titles and uses the directory name as fallback', async (t) => {
+  const dir = await writeRepo(t);
   const first = join(dir, 'first');
   const second = join(dir, 'second');
   const fallback = join(dir, 'fallback-name');
@@ -178,16 +227,9 @@ test('switcher distinguishes duplicate titles and uses the checkout name as fall
   const config = JSON.parse(await readFile(join(fallback, 'scratchboard.json'), 'utf8'));
   delete config.title;
   await writeFile(join(fallback, 'scratchboard.json'), JSON.stringify(config));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify([first, second, fallback]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let output = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error('server exited'); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'live.json');
+  await writeSession(session, [first, second, fallback]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
   const page = await (await fetch(base)).text();
   assert.ok(page.includes(`>Shared <small>${first}</small></a>`));
   assert.ok(page.includes(`>Shared <small>${second}</small></a>`));
@@ -195,14 +237,10 @@ test('switcher distinguishes duplicate titles and uses the checkout name as fall
 });
 
 test('all unavailable checkouts report each path and reason', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-none-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify(['missing-one', 'missing-two']));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  let errors = '';
-  child.stderr.on('data', chunk => { errors += chunk; });
-  const [code] = await once(child, 'close');
+  const dir = await writeRepo(t);
+  const session = join(dir, 'live.json');
+  await writeSession(session, ['missing-one', 'missing-two']);
+  const { code, errors } = await runCli(dir, ['--serve', '--no-open', '--config', 'live.json']);
   assert.equal(code, 1);
   assert.ok(errors.includes(join(dir, 'missing-one')));
   assert.ok(errors.includes(join(dir, 'missing-two')));
@@ -210,31 +248,26 @@ test('all unavailable checkouts report each path and reason', async (t) => {
 });
 
 test('startup warnings include the affected checkout path', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-warning-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await writeRepo(t);
   const root = join(dir, 'board');
   await checkout(root, 'Warnings');
   const configPath = join(root, 'scratchboard.json');
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   config.unknownSetting = true;
   await writeFile(configPath, JSON.stringify(config));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify([root]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let errors = '';
-  child.stderr.on('data', chunk => { errors += chunk; });
+  const session = join(dir, 'live.json');
+  await writeSession(session, [root]);
+  const server = await launch(t, dir, ['--config', 'live.json']);
   const deadline = Date.now() + 5000;
-  while (!errors.includes('unknownSetting') && child.exitCode === null && Date.now() < deadline) {
+  while (!server.errors.includes('unknownSetting') && Date.now() < deadline) {
     await new Promise(resolve => { setTimeout(resolve, 20); });
   }
-  assert.ok(errors.includes(root));
-  assert.ok(errors.includes('unknownSetting'));
+  assert.ok(server.errors.includes(root));
+  assert.ok(server.errors.includes('unknownSetting'));
 });
 
 test('nested Git checkouts keep scans and live notifications independent', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-nested-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await writeRepo(t);
   const parent = join(dir, 'parent');
   const nested = join(parent, `nested-${'x'.repeat(160)}`);
   await checkout(parent, 'Parent $$ board');
@@ -243,21 +276,12 @@ test('nested Git checkouts keep scans and live notifications independent', async
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   config.tickets = '**/*.md';
   await writeFile(configPath, JSON.stringify(config));
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify([parent, nested]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let output = '';
-  let errors = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { errors += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error(`server exited: ${errors}`); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'live.json');
+  await writeSession(session, [parent, nested]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
   const page = await (await fetch(base)).text();
   assert.ok(page.includes('>Parent $$ board <small>'));
-  assert.ok(page.indexOf('<div class="frame"><nav aria-label="Repository boards"') !== -1);
+  assert.ok(page.indexOf('<div class="frame"><nav aria-label="Live boards"') !== -1);
   assert.match(page, /<nav[^>]*max-height: 30vh[^>]*overflow-y: auto/);
   assert.match(page, /<a[^>]*max-width: 100%[^>]*overflow-wrap: anywhere/);
   assert.ok(page.includes(nested));
@@ -295,8 +319,7 @@ test('nested Git checkouts keep scans and live notifications independent', async
 });
 
 test('autodetection respects nested checkout boundaries', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-nested-detect-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await writeRepo(t);
   const parent = join(dir, 'parent');
   const nested = join(parent, 'nested');
   for (const [root, tracker, count, label] of [[parent, 'tracker', 3, 'Parent'], [nested, '.scratch', 6, 'Child']]) {
@@ -306,22 +329,30 @@ test('autodetection respects nested checkout boundaries', async (t) => {
       await writeFile(join(root, tracker, 'todo', `${id}-item.md`), `---\ntitle: ${label} ${id}\n---\n# ${label} ${id}\n`);
     }
   }
-  const list = join(dir, 'boards.json');
-  await writeFile(list, JSON.stringify([parent, nested]));
-  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
-  t.after(() => child.kill());
-  let output = '';
-  let errors = '';
-  child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { errors += chunk; });
-  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
-    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error(`server exited: ${errors}`); })]);
-  }
-  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const session = join(dir, 'live.json');
+  await writeSession(session, [parent, nested]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
   const parentPage = await (await fetch(new URL('/boards/0', base))).text();
   const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
   for (let id = 1; id <= 3; id++) assert.ok(parentPage.includes(`Parent ${id}`));
   for (let id = 1; id <= 6; id++) assert.ok(nestedPage.includes(`Child ${id}`));
   assert.doesNotMatch(parentPage, /Child [1-6]/);
   assert.doesNotMatch(nestedPage, /Parent [1-3]/);
+});
+
+
+test('a board beside its session config uses autodetection', async (t) => {
+  const root = await writeRepo(t, {
+    '.scratch/todo/1-one.md': '---\ntitle: Detected one\n---\n# Detected one\n',
+    '.scratch/todo/2-two.md': '---\ntitle: Detected two\n---\n# Detected two\n',
+    '.scratch/todo/3-three.md': '---\ntitle: Detected three\n---\n# Detected three\n',
+  });
+  execFileSync('git', ['init', '-q', root]);
+  await writeSession(join(root, 'scratchboard.json'), ['.']);
+  const { base, errors } = await launch(t, join(root, '.scratch'));
+  assert.doesNotMatch(errors, /unknown.*boards/);
+  const page = await (await fetch(base)).text();
+  assert.match(page, /Detected one/);
+  assert.match(page, /Detected two/);
+  assert.match(page, /Detected three/);
 });

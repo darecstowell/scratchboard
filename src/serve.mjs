@@ -153,7 +153,7 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
-async function serveBoards(boards, options) {
+export async function serveBoards(boards, options) {
   let bound = 0;
   const states = boards.map((board) => ({ ...board, current: board.payload, clients: new Set(), timer: null, pending: Promise.resolve() }));
   const firstAvailable = states.findIndex((state) => state.config);
@@ -172,7 +172,7 @@ async function serveBoards(boards, options) {
       : `<span style="max-width: 100%; overflow-wrap: anywhere">${escapeHtml(item.root)} <small>${escapeHtml(item.reason)}</small></span>`).join(" ");
     bake({ payload: state.current, live: true }).then((html) => {
       html = html.replace('new EventSource("/events")', `new EventSource("/boards/${index}/events")`);
-      html = html.replace('<div class="frame">', () => `<div class="frame"><nav aria-label="Repository boards" tabindex="0" style="flex: none; max-height: 30vh; overflow-y: auto; padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
+      html = html.replace('<div class="frame">', () => `<div class="frame"><nav aria-label="Live boards" tabindex="0" style="flex: none; max-height: 30vh; overflow-y: auto; padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       response.end(html);
     }, (error) => { response.writeHead(500); response.end(`${error.message}\n`); });
@@ -205,8 +205,7 @@ async function serveBoards(boards, options) {
   } };
 }
 
-export async function serve({ root, config, options = {}, payload, warnings = [], boards = null }) {
-  if (boards) return serveBoards(boards, options);
+export async function serve({ root, config, options = {}, payload, warnings = [] }) {
   let current = payload;
   let bound = 0;
   const clients = new Set();

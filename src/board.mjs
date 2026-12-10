@@ -1,21 +1,25 @@
 import { basename, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
-import { readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { resolveRoot } from "./root.mjs";
-import { loadConfig } from "./config.mjs";
+import { CONFIG_NAME, resolveRoot } from "./root.mjs";
+import { readConfig } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
-import { pkg, validateRepositories } from "./cli.mjs";
+import { pkg } from "./cli.mjs";
+
+function readBoardSource({ root, configPath }) {
+  const warnings = [];
+  return { root, configPath, warnings, ...readConfig(configPath, warnings) };
+}
+
+export async function resolveBoard(options) {
+  return completeBoard(options, readBoardSource(resolveRoot(options)));
+}
 
 /** Config wins key by key. Everything absent comes from detection. */
-export async function resolveBoard(options) {
-  const { root, configPath } = options.checkoutRoot
-    ? { root: options.checkoutRoot, configPath: existsSync(join(options.checkoutRoot, "scratchboard.json")) ? join(options.checkoutRoot, "scratchboard.json") : null }
-    : resolveRoot(options);
-  const warnings = [];
-  const config = loadConfig(configPath, warnings);
-
+async function completeBoard(options, { root, configPath, config, warnings, session }) {
+  if (session) throw new Error(`${configPath}: expected a standalone board config`);
   // A named parser makes the preset irrelevant, so it satisfies the format requirement alone.
   const reads = config.format || config.parser;
   const complete = config.tickets && reads && config.lanes;
@@ -53,17 +57,31 @@ export function notice(payload) {
   ].join("\n");
 }
 
-async function repositoryBoards(options) {
-  const listPath = resolve(options.repositories);
-  let entries;
-  try { entries = JSON.parse(await readFile(listPath, "utf8")); }
-  catch (error) { throw new Error(`cannot read repository list ${listPath}: ${error.message}`, { cause: error }); }
-  if (!Array.isArray(entries) || !entries.length || entries.some((entry) => typeof entry !== "string" || !entry.trim())) {
-    throw new Error(`repository list ${listPath} must be a non-empty array of paths`);
+/**
+ * @typedef {{ root: string, actual?: string, reason?: string, excludedRoots?: string[],
+ *   payload?: Awaited<ReturnType<typeof scan>> } & Partial<Awaited<ReturnType<typeof completeBoard>>>} SessionBoard
+ */
+async function sessionBoards({ configPath, raw }) {
+  const entries = raw.boards;
+  if (!Array.isArray(entries) || !entries.length) {
+    throw new Error(`${configPath}: boards must be a non-empty array`);
   }
+  for (const [index, entry] of entries.entries()) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`${configPath}: boards[${index}] must be an object`);
+    }
+    if (typeof entry.root !== "string" || !entry.root.trim()) {
+      throw new Error(`${configPath}: boards[${index}].root must be a non-empty string`);
+    }
+    if (Object.hasOwn(entry, "config") && (!entry.config || typeof entry.config !== "object" || Array.isArray(entry.config))) {
+      throw new Error(`${configPath}: boards[${index}].config must be an object`);
+    }
+  }
+  const sessionPath = await realpath(configPath);
+  /** @type {SessionBoard[]} */
   const boards = [];
   for (const entry of entries) {
-    const root = resolve(dirname(listPath), entry);
+    const root = resolve(dirname(configPath), entry.root);
     let actual;
     try {
       const candidate = await realpath(root);
@@ -84,7 +102,11 @@ async function repositoryBoards(options) {
       return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
     }).map((other) => join(item.root, relative(item.actual, other.actual)));
     try {
-      const resolved = await resolveBoard({ checkoutRoot: item.root, excludedRoots: item.excludedRoots });
+      const standalonePath = join(item.root, CONFIG_NAME);
+      const localConfigPath = existsSync(standalonePath) && await realpath(standalonePath) !== sessionPath
+        ? standalonePath : null;
+      const source = readBoardSource({ root: item.root, configPath: localConfigPath });
+      const resolved = await completeBoard({ excludedRoots: item.excludedRoots }, source);
       if (!resolved.config) throw new Error("could not detect a board");
       Object.assign(item, resolved);
       item.payload = await scan({ ...item, version: pkg.version });
@@ -97,20 +119,25 @@ async function repositoryBoards(options) {
 }
 
 export async function board(options) {
-  if (options.repositories) {
-    validateRepositories(options);
-    const boards = await repositoryBoards(options);
-    const first = boards.find((item) => item.config);
-    if (!first) {
+  const source = readBoardSource(resolveRoot(options));
+  const live = options.serve && !options.scan && !options.out;
+  if (live && !source.readable) {
+    throw new Error(`${source.configPath}: ${source.warnings[0].reason}`);
+  }
+  if (source.session) {
+    if (!live) throw new Error(`${source.configPath}: live session config requires --serve without --scan or --out`);
+    const boards = await sessionBoards(source);
+    if (!boards.some((item) => item.config)) {
       throw new Error(`no available checkout boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
     }
     for (const item of boards) {
-      if (item.payload && notice(item.payload)) process.stderr.write(`${item.root}:\n${notice(item.payload)}`);
+      const message = item.payload && notice(item.payload);
+      if (message) process.stderr.write(`${item.root}:\n${message}`);
     }
-    const { serve } = await import("./serve.mjs");
-    return serve({ ...first, boards, options });
+    const { serveBoards } = await import("./serve.mjs");
+    return serveBoards(boards, options);
   }
-  const { root, configPath, config, warnings, report } = await resolveBoard(options);
+  const { root, configPath, config, warnings, report } = await completeBoard(options, source);
   if (!config) {
     process.stderr.write(failure(report));
     process.exitCode = 1;
