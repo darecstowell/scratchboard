@@ -70,22 +70,23 @@ async function repositoryBoards(options) {
       const gitRoot = execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
       if (await realpath(gitRoot) !== candidate) throw new Error("path is not a checkout root");
       actual = candidate;
-      const resolved = await resolveBoard({ checkoutRoot: root });
-      if (!resolved.config) throw new Error("could not detect a board");
-      boards.push({ ...resolved, actual });
+      boards.push({ root, actual });
     } catch (error) {
       const reason = error.code === "ENOENT" ? "checkout not found" : error.message;
       boards.push({ root, reason, actual });
     }
   }
   for (const item of boards) {
-    if (!item.config) continue;
+    if (!item.actual) continue;
     item.excludedRoots = boards.filter((other) => {
       if (!other.actual || other === item) return false;
       const path = relative(item.actual, other.actual);
       return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
     }).map((other) => join(item.root, relative(item.actual, other.actual)));
     try {
+      const resolved = await resolveBoard({ checkoutRoot: item.root, excludedRoots: item.excludedRoots });
+      if (!resolved.config) throw new Error("could not detect a board");
+      Object.assign(item, resolved);
       item.payload = await scan({ ...item, version: pkg.version });
     } catch (error) {
       item.reason = error.message;

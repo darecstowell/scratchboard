@@ -267,10 +267,61 @@ test('nested Git checkouts keep scans and live notifications independent', async
   assert.match(nestedPage, /Nested ticket/);
   const response = await fetch(new URL('/boards/0/events', base));
   const reader = response.body.getReader();
+  const nestedResponse = await fetch(new URL('/boards/1/events', base));
+  const nestedReader = nestedResponse.body.getReader();
   t.after(() => reader.cancel());
+  t.after(() => nestedReader.cancel());
   await reader.read();
-  await writeFile(join(nested, 'tickets', 'todo', '1-one.md'), '# Changed nested ticket\n');
+  await nestedReader.read();
+  await writeFile(join(nested, 'tickets', 'todo', '1-one.md'), '---\ntitle: Changed nested ticket\n---\n# Changed nested ticket\n');
   const event = reader.read();
+  async function readNestedEvent() {
+    let frame = '';
+    while (!frame.includes('\n\n')) {
+      const { value, done } = await nestedReader.read();
+      if (done) throw new Error('nested event stream closed');
+      frame += new TextDecoder().decode(value);
+    }
+    return frame;
+  }
+  let timeout;
+  const nestedEvent = await Promise.race([
+    readNestedEvent(),
+    new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('nested board did not receive an update')), 8000); }),
+  ]).finally(() => clearTimeout(timeout));
+  assert.match(nestedEvent, /Changed nested ticket/);
   const result = await Promise.race([event.then(() => 'event'), new Promise(resolve => { setTimeout(() => resolve('quiet'), 1500); })]);
   assert.equal(result, 'quiet');
+});
+
+test('autodetection respects nested checkout boundaries', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-nested-detect-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const parent = join(dir, 'parent');
+  const nested = join(parent, 'nested');
+  for (const [root, tracker, count, label] of [[parent, 'tracker', 3, 'Parent'], [nested, '.scratch', 6, 'Child']]) {
+    await mkdir(join(root, tracker, 'todo'), { recursive: true });
+    execFileSync('git', ['init', '-q', root]);
+    for (let id = 1; id <= count; id++) {
+      await writeFile(join(root, tracker, 'todo', `${id}-item.md`), `---\ntitle: ${label} ${id}\n---\n# ${label} ${id}\n`);
+    }
+  }
+  const list = join(dir, 'boards.json');
+  await writeFile(list, JSON.stringify([parent, nested]));
+  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
+  t.after(() => child.kill());
+  let output = '';
+  let errors = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
+    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error(`server exited: ${errors}`); })]);
+  }
+  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const parentPage = await (await fetch(new URL('/boards/0', base))).text();
+  const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
+  for (let id = 1; id <= 3; id++) assert.ok(parentPage.includes(`Parent ${id}`));
+  for (let id = 1; id <= 6; id++) assert.ok(nestedPage.includes(`Child ${id}`));
+  assert.doesNotMatch(parentPage, /Child [1-6]/);
+  assert.doesNotMatch(nestedPage, /Parent [1-3]/);
 });

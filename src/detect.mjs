@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { join } from "node:path";
+import { join, relative, isAbsolute, sep } from "node:path";
 import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
@@ -168,8 +168,8 @@ async function parsingCount(root, files, enough) {
   return count;
 }
 
-async function findCandidates(root) {
-  const all = await walk(root);
+async function findCandidates(root, options) {
+  const all = await walk(root, options);
   const markdown = all.filter((path) => path.toLowerCase().endsWith(".md"));
   const ignored = await gitIgnored(root, markdown);
   const kept = markdown.filter((path) => !ignored.has(path));
@@ -355,9 +355,14 @@ function title(name) {
 
 export async function detect(root, options = {}) {
   const report = { root };
+  const excludedRoots = options.excludedRoots || [];
+  const walkOptions = { skip: (path) => excludedRoots.some((excludedRoot) => {
+    const fromExcluded = relative(excludedRoot, join(root, path));
+    return fromExcluded === "" || (fromExcluded !== ".." && !fromExcluded.startsWith(`..${sep}`) && !isAbsolute(fromExcluded));
+  }) };
   const found = options.tickets
-    ? { files: (await walk(root)).filter((p) => matchGlob(p, options.tickets)), base: "" }
-    : await findCandidates(root);
+    ? { files: (await walk(root, walkOptions)).filter((p) => matchGlob(p, options.tickets)), base: "" }
+    : await findCandidates(root, walkOptions);
 
   const base = options.tickets ? commonRoot(found.files) : found.base;
   report.base = options.tickets ? "" : found.base;
