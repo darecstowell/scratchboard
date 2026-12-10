@@ -6,7 +6,7 @@ import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
 import { CONFIG_NAME, newBoardsFile, resolveRoot } from "./root.mjs";
-import { readConfig, validate, withUnknown } from "./config.mjs";
+import { boardEntries, readConfig, validate, withUnknown } from "./config.mjs";
 
 /** Heuristic for every user, not a special case for any one repo. */
 const PREFERRED_DIRS = [".scratch", ".tickets", "docs/issues", "issues", "tasks"];
@@ -427,26 +427,12 @@ export const interactive = () => process.stdin.isTTY && process.stdout.isTTY;
 
 /** A one-entry file is updated through its entry, and anything longer is refused. */
 function singleEntry(raw, configPath) {
-  const entries = raw.boards;
-  if (!Array.isArray(entries) || !entries.length) {
-    throw new Error(`${configPath}: boards must be a non-empty array`);
-  }
-  if (entries.length > 1) {
+  if (Array.isArray(raw.boards) && raw.boards.length > 1) {
     throw new Error(
-      `${configPath}: ${entries.length} boards; init updates a flat or one-board config, so nothing was written`
+      `${configPath}: ${raw.boards.length} boards; init updates a flat or one-board config, so nothing was written`
     );
   }
-  const [entry] = entries;
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    throw new Error(`${configPath}: boards[0] must be an object`);
-  }
-  if (entry.root !== undefined && (typeof entry.root !== "string" || !entry.root.trim())) {
-    throw new Error(`${configPath}: boards[0].root must be a non-empty string`);
-  }
-  if (Object.hasOwn(entry, "config") && (!entry.config || typeof entry.config !== "object" || Array.isArray(entry.config))) {
-    throw new Error(`${configPath}: boards[0].config must be an object`);
-  }
-  return entry;
+  return boardEntries(raw, configPath, { rootOptional: true })[0];
 }
 
 export async function init(options) {

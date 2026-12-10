@@ -1,33 +1,14 @@
-import { test, writeRepo } from './context.mjs';
+import { SETTINGS, run, test, tracker, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { bakeToFile } from '../src/bake.mjs';
-
-const cli = fileURLToPath(new URL('../bin/cli.mjs', import.meta.url));
-
-const SETTINGS = {
-  tickets: 'tickets/**/*.md',
-  format: 'yaml-frontmatter',
-  lanes: [{ name: 'Todo', match: { path: 'tickets/todo/**' } }],
-};
-
-const tracker = (prefix, title) => ({
-  [`${prefix}tickets/todo/1-one.md`]: `---\ntitle: ${title} ticket\n---\n# ${title} ticket\n`,
-});
 
 const three = (prefix, title) => Object.fromEntries([1, 2, 3].map(n => [
   `${prefix}tickets/todo/${n}-t.md`, `---\ntitle: ${title} ${n}\n---\n# ${title} ${n}\n`,
 ]));
 const group = (out) => titles(out).sort();
 const expected = (title) => [1, 2, 3].map(n => `${title} ${n}`);
-
-function run(cwd, args) {
-  const result = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' });
-  return { code: result.status, out: result.stdout, errors: result.stderr };
-}
 
 const titles = (out) => JSON.parse(out).tickets.map(one => one.title);
 const read = async (path) => JSON.parse(await readFile(path, 'utf8'));
@@ -173,4 +154,24 @@ test('init rejects a multi-board file before writing anything', async (t) => {
   assert.equal(result.code, 1);
   assert.match(result.errors, /2 boards/);
   assert.equal(await readFile(join(dir, 'scratchboard.json'), 'utf8'), contents);
+});
+
+test('a config that appears during the first-run prompt is left untouched with a clear message', async (t) => {
+  const dir = await writeRepo(t, three('', 'Race'), { dirs: ['.git'] });
+  const { resolveBoard } = await import('../src/board.mjs');
+  const { scan } = await import('../src/scan.mjs');
+  const previous = process.cwd();
+  process.chdir(dir);
+  let resolved;
+  try { resolved = await resolveBoard({}); } finally { process.chdir(previous); }
+  const payload = await scan({ root: resolved.root, config: resolved.config, warnings: [], version: 'x' });
+  const lines = [];
+  const theirs = JSON.stringify({ ...SETTINGS, title: 'Theirs' });
+  await bakeToFile({
+    payload, options: { out: join(dir, 'board.html'), open: false }, report: resolved.report,
+    root: resolved.root, configPath: null, startDir: dir, print: text => lines.push(text),
+    prompt: async () => { await writeFile(join(dir, 'scratchboard.json'), theirs); return 'y'; },
+  });
+  assert.equal(await readFile(join(dir, 'scratchboard.json'), 'utf8'), theirs);
+  assert.match(lines.join(''), /scratchboard\.json already exists/);
 });

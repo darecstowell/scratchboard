@@ -290,6 +290,28 @@ export function readConfig(configPath, warnings) {
   return { ...none, raw, config: validate(raw, warnings) };
 }
 
+/** The entries of a `boards` list, each checked the same way for init and for the session. */
+export function boardEntries(raw, configPath, { rootOptional }) {
+  const entries = raw.boards;
+  if (!Array.isArray(entries) || !entries.length) {
+    throw new Error(`${configPath}: boards must be a non-empty array`);
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`${configPath}: boards[${index}] must be an object`);
+    }
+    const optional = rootOptional && entry.root === undefined;
+    if (!optional && (typeof entry.root !== "string" || !entry.root.trim())) {
+      throw new Error(`${configPath}: boards[${index}].root must be a non-empty string`);
+    }
+    const config = entry.config;
+    if (Object.hasOwn(entry, "config") && (!config || typeof config !== "object" || Array.isArray(config))) {
+      throw new Error(`${configPath}: boards[${index}].config must be an object`);
+    }
+  }
+  return entries;
+}
+
 export function loadConfig(configPath, warnings) {
   return readConfig(configPath, warnings).config;
 }
