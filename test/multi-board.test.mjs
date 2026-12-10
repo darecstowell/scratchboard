@@ -1,7 +1,7 @@
 import { test } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -61,10 +61,15 @@ test('edits reach only the event stream for their checkout', async (t) => {
   const second = join(dir, 'second');
   await checkout(first, 'Alpha');
   await writeFile(join(first, 'scratchboard.json'), JSON.stringify({ title: 'Alpha', tickets: 'tickets/**/*.md', format: 'yaml-frontmatter', idPattern: '^(\\d+)-', lanes: [{ name: 'Todo', match: { path: 'tickets/todo/**' } }], alphaOnlyWarning: true }));
-  await mkdir(join(second, 'tickets', 'todo'), { recursive: true });
+  await mkdir(join(second, '.scratch', 'todo'), { recursive: true });
   execFileSync('git', ['init', '-q', second]);
   for (let id = 1; id <= 3; id++) {
-    await writeFile(join(second, 'tickets', 'todo', `${id}-item.md`), `---\ntitle: Beta ${id}\n---\n# Beta ${id}\n`);
+    await writeFile(join(second, '.scratch', 'todo', `${id}-item.md`), `---\ntitle: Beta ${id}\n---\n# Beta ${id}\n`);
+  }
+  for (const [root, base, title] of [[first, 'tickets', 'Alpha effort'], [second, '.scratch', 'Beta effort']]) {
+    await mkdir(join(root, base, 'effort', 'issues'), { recursive: true });
+    await writeFile(join(root, base, 'effort', 'map.md'), `# ${title}\n`);
+    await writeFile(join(root, base, 'effort', 'issues', '01-decision.md'), `# ${title} decision\n`);
   }
   const list = join(dir, 'boards.json');
   await writeFile(list, JSON.stringify([first, second]));
@@ -76,6 +81,12 @@ test('edits reach only the event stream for their checkout', async (t) => {
     await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error('server exited'); })]);
   }
   const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const alphaPage = await (await fetch(new URL('/boards/0', base))).text();
+  const betaPage = await (await fetch(new URL('/boards/1', base))).text();
+  assert.match(alphaPage, /Alpha effort decision/);
+  assert.doesNotMatch(alphaPage, /Beta effort decision/);
+  assert.match(betaPage, /Beta effort decision/);
+  assert.doesNotMatch(betaPage, /Alpha effort decision/);
   async function stream(path) {
     return new Promise((resolve, reject) => {
       const request = get(new URL(path, base), response => {
@@ -107,15 +118,19 @@ test('edits reach only the event stream for their checkout', async (t) => {
   await waitForEvent(alpha);
   await new Promise(resolve => setTimeout(resolve, 1200));
   assert.equal(beta.length, 0, 'editing Alpha must not notify Beta');
+  assert.ok(alpha.at(-1).groups.some(group => group.title === 'Alpha effort'));
+  assert.ok(alpha.at(-1).groups.every(group => group.title !== 'Beta effort'));
   assert.ok(alpha.at(-1).tickets.some(ticket => ticket.title === 'Alpha changed'));
   assert.ok(alpha.at(-1).tickets.every(ticket => !ticket.title.startsWith('Beta')));
   assert.ok(alpha.at(-1).tickets.some(ticket => ticket.id === '1'));
   assert.ok(alpha.at(-1).warnings.some(warning => warning.reason.includes('alphaOnlyWarning')));
-  await writeFile(join(second, 'tickets', 'todo', '1-item.md'), '---\ntitle: Beta changed\n---\n# Beta changed\n');
+  await writeFile(join(second, '.scratch', 'todo', '1-item.md'), '---\ntitle: Beta changed\n---\n# Beta changed\n');
   const alphaCount = alpha.length;
   await waitForEvent(beta);
   await new Promise(resolve => setTimeout(resolve, 1200));
   assert.equal(alpha.length, alphaCount, 'editing Beta must not notify Alpha');
+  assert.ok(beta.at(-1).groups.some(group => group.title === 'Beta effort'));
+  assert.ok(beta.at(-1).groups.every(group => group.title !== 'Alpha effort'));
   assert.ok(beta.at(-1).tickets.some(ticket => ticket.title === 'Beta changed'));
   assert.ok(beta.at(-1).tickets.every(ticket => !ticket.title.startsWith('Alpha')));
   assert.ok(beta.at(-1).tickets.some(ticket => ticket.id === '1'));
@@ -146,4 +161,33 @@ test('unavailable checkouts remain visible while the first healthy board opens',
   assert.match(page, /path is not a checkout root/);
   assert.match(page, /checkout not found/);
   assert.equal((await fetch(new URL('/boards/0', base))).status, 404);
+});
+
+
+test('switcher distinguishes duplicate titles and uses the checkout name as fallback', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scratchboard-titles-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const first = join(dir, 'first');
+  const second = join(dir, 'second');
+  const fallback = join(dir, 'fallback-name');
+  await checkout(first, 'Shared');
+  await checkout(second, 'Shared');
+  await checkout(fallback, 'Temporary');
+  const config = JSON.parse(await readFile(join(fallback, 'scratchboard.json'), 'utf8'));
+  delete config.title;
+  await writeFile(join(fallback, 'scratchboard.json'), JSON.stringify(config));
+  const list = join(dir, 'boards.json');
+  await writeFile(list, JSON.stringify([first, second, fallback]));
+  const child = spawn(process.execPath, ['bin/cli.mjs', '--serve', '--no-open', '--repositories', list]);
+  t.after(() => child.kill());
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  while (!/http:\/\/127\.0\.0\.1:\d+\//.test(output)) {
+    await Promise.race([once(child.stdout, 'data'), once(child, 'exit').then(() => { throw new Error('server exited'); })]);
+  }
+  const base = output.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
+  const page = await (await fetch(base)).text();
+  assert.ok(page.includes(`>Shared <small>${first}</small></a>`));
+  assert.ok(page.includes(`>Shared <small>${second}</small></a>`));
+  assert.ok(page.includes(`>fallback-name <small>${fallback}</small></a>`));
 });
