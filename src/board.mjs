@@ -72,7 +72,10 @@ async function repositoryBoards(options) {
       if (!resolved.config) throw new Error("could not detect a board");
       const payload = await scan({ ...resolved, version: pkg.version });
       boards.push({ ...resolved, payload });
-    } catch (error) { throw new Error(`cannot load checkout ${root}: ${error.message}`); }
+    } catch (error) {
+      const reason = error.code === "ENOENT" ? "checkout not found" : error.message;
+      boards.push({ root, reason });
+    }
   }
   return boards;
 }
@@ -83,8 +86,10 @@ export async function board(options) {
       throw new Error("--repositories requires --serve and cannot be combined with --scan, --out, or --config");
     }
     const boards = await repositoryBoards(options);
+    const first = boards.find((item) => item.config);
+    if (!first) throw new Error("no available checkout boards");
     const { serve } = await import("./serve.mjs");
-    return serve({ ...boards[0], boards, options });
+    return serve({ ...first, boards, options });
   }
   const { root, configPath, config, warnings, report } = await resolveBoard(options);
   if (!config) {

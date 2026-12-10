@@ -137,17 +137,20 @@ function escapeHtml(value) {
 async function serveBoards(boards, options) {
   let bound = 0;
   const states = boards.map((board) => ({ ...board, current: board.payload, clients: new Set(), timer: null, pending: Promise.resolve() }));
+  const firstAvailable = states.findIndex((state) => state.config);
   const server = createServer((request, response) => {
     if (!hostAllowed(request.headers.host, bound)) {
       response.writeHead(403); response.end("host not allowed\n"); return;
     }
     const path = (request.url || "/").split("?")[0];
     const match = /^\/boards\/(\d+)(\/events)?$/.exec(path);
-    const index = path === "/" || path === "/index.html" ? 0 : match ? Number(match[1]) : -1;
+    const index = path === "/" || path === "/index.html" ? firstAvailable : match ? Number(match[1]) : -1;
     const state = states[index];
-    if (!state) { response.writeHead(404); response.end("not found\n"); return; }
+    if (!state || !state.config) { response.writeHead(404); response.end("not found\n"); return; }
     if (match && match[2]) return sse(request, response, state.clients);
-    const links = states.map((item, i) => `<a href="/boards/${i}"${i === index ? ' aria-current="page"' : ""}>${escapeHtml(item.config.title)} <small>${escapeHtml(item.root)}</small></a>`).join(" ");
+    const links = states.map((item, i) => item.config
+      ? `<a href="/boards/${i}"${i === index ? ' aria-current="page"' : ""}>${escapeHtml(item.config.title)} <small>${escapeHtml(item.root)}</small></a>`
+      : `<span>${escapeHtml(item.root)} <small>${escapeHtml(item.reason)}</small></span>`).join(" ");
     bake({ payload: state.current, live: true }).then((html) => {
       html = html.replace('new EventSource("/events")', `new EventSource("/boards/${index}/events")`);
       html = html.replace("<body>", `<body><nav aria-label="Repository boards" style="padding: 0.75rem; display: flex; gap: 1rem; flex-wrap: wrap">${links}</nav>`);
@@ -158,6 +161,7 @@ async function serveBoards(boards, options) {
   bound = await listen(server, typeof options.port === "number" ? options.port : 8787);
   const url = `http://${HOST}:${bound}/`;
   for (const state of states) {
+    if (!state.config) continue;
     const base = globRoot(state.config.tickets);
     state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, onChange() {
       clearTimeout(state.timer);
@@ -175,7 +179,7 @@ async function serveBoards(boards, options) {
   if (options.quiet !== true) (options.print || ((text) => process.stdout.write(text)))(`  serving ${url}\n`);
   if (options.open !== false) (options.opener || openInBrowser)(url);
   return { url, port: bound, server, async close() {
-    for (const state of states) { clearTimeout(state.timer); state.watcher.close(); }
+    for (const state of states) { clearTimeout(state.timer); state.watcher?.close(); }
     await Promise.all(states.map((state) => state.pending));
     for (const state of states) for (const client of state.clients) client.end();
     await new Promise((closed) => server.close(closed));
