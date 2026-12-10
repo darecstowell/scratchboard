@@ -136,7 +136,7 @@ function escapeHtml(value) {
 
 async function serveBoards(boards, options) {
   let bound = 0;
-  const states = boards.map((board) => ({ ...board, current: board.payload, clients: new Set(), timer: null }));
+  const states = boards.map((board) => ({ ...board, current: board.payload, clients: new Set(), timer: null, pending: Promise.resolve() }));
   const server = createServer((request, response) => {
     if (!hostAllowed(request.headers.host, bound)) {
       response.writeHead(403); response.end("host not allowed\n"); return;
@@ -161,11 +161,13 @@ async function serveBoards(boards, options) {
     const base = globRoot(state.config.tickets);
     state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, onChange() {
       clearTimeout(state.timer);
-      state.timer = setTimeout(async () => {
-        try {
-          state.current = await scan({ root: state.root, config: state.config, warnings: state.warnings, version: pkg.version });
-          for (const client of state.clients) client.write(`data: ${JSON.stringify(state.current)}\n\n`);
-        } catch (error) { process.stderr.write(`  scan failed: ${error.message}\n`); }
+      state.timer = setTimeout(() => {
+        state.pending = state.pending.then(async () => {
+          try {
+            state.current = await scan({ root: state.root, config: state.config, warnings: state.warnings, version: pkg.version });
+            for (const client of state.clients) client.write(`data: ${JSON.stringify(state.current)}\n\n`);
+          } catch (error) { process.stderr.write(`  scan failed: ${error.message}\n`); }
+        });
       }, DEBOUNCE_MS);
     } });
     if (state.watcher.ready) await state.watcher.ready;
@@ -173,7 +175,9 @@ async function serveBoards(boards, options) {
   if (options.quiet !== true) (options.print || ((text) => process.stdout.write(text)))(`  serving ${url}\n`);
   if (options.open !== false) (options.opener || openInBrowser)(url);
   return { url, port: bound, server, async close() {
-    for (const state of states) { clearTimeout(state.timer); state.watcher.close(); for (const client of state.clients) client.end(); }
+    for (const state of states) { clearTimeout(state.timer); state.watcher.close(); }
+    await Promise.all(states.map((state) => state.pending));
+    for (const state of states) for (const client of state.clients) client.end();
     await new Promise((closed) => server.close(closed));
   } };
 }
