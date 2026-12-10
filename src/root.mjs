@@ -1,7 +1,12 @@
 import { existsSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 export const CONFIG_NAME = "scratchboard.json";
+
+export function pathWithin(root, path) {
+  const inside = relative(root, path);
+  return inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+}
 
 function isFile(path) {
   try {

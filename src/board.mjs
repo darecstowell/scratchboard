@@ -1,7 +1,7 @@
-import { basename, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { CONFIG_NAME, resolveRoot } from "./root.mjs";
+import { CONFIG_NAME, pathWithin, resolveRoot } from "./root.mjs";
 import { readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
@@ -59,6 +59,11 @@ export function notice(payload) {
   ].join("\n");
 }
 
+function unknownSessionKeys(raw, known, path) {
+  return Object.keys(raw).filter((key) => !known.includes(key))
+    .map((key) => ({ path, reason: `unknown key "${key}", ignored` }));
+}
+
 /**
  * @typedef {{ root: string, actual?: string, reason?: string, excludedRoots?: string[],
  *   payload?: Awaited<ReturnType<typeof scan>> } & Partial<Awaited<ReturnType<typeof completeBoard>>>} SessionBoard
@@ -79,34 +84,37 @@ async function sessionBoards({ configPath, raw }) {
       throw new Error(`${configPath}: boards[${index}].config must be an object`);
     }
   }
+  for (const warning of unknownSessionKeys(raw, ["boards"], configPath)) {
+    process.stderr.write(`  ${warning.path}: ${warning.reason}\n`);
+  }
   const sessionPath = await realpath(configPath);
   /** @type {SessionBoard[]} */
   const boards = [];
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const root = resolve(dirname(configPath), entry.root);
+    const warnings = unknownSessionKeys(entry, ["root", "config"], `boards[${index}]`);
     try {
       const actual = await realpath(root);
       if (!(await stat(actual)).isDirectory()) throw new Error("path is not a directory");
-      boards.push({ root, actual });
+      boards.push({ root, actual, warnings });
     } catch (error) {
       const reason = error.code === "ENOENT" ? "directory not found"
         : error.code === "ENOTDIR" ? "path is not a directory" : error.message;
-      boards.push({ root, reason });
+      boards.push({ root, reason, warnings });
     }
   }
   for (const [index, item] of boards.entries()) {
     if (!item.actual) continue;
-    item.excludedRoots = boards.filter((other) => {
-      if (!other.actual || other === item) return false;
-      const path = relative(item.actual, other.actual);
-      return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
-    }).map((other) => join(item.root, relative(item.actual, other.actual)));
+    item.excludedRoots = boards
+      .filter((other) => other.actual && other.actual !== item.actual && pathWithin(item.actual, other.actual))
+      .map((other) => other.actual);
     try {
       const inline = entries[index].config;
       const standalonePath = join(item.root, CONFIG_NAME);
       const localConfigPath = !inline && existsSync(standalonePath) && await realpath(standalonePath) !== sessionPath
         ? standalonePath : null;
       const source = readBoardSource({ root: item.root, configPath: inline ? configPath : localConfigPath, inline });
+      source.warnings.unshift(...item.warnings);
       const options = { excludedRoots: item.excludedRoots, tickets: inline ? source.config.tickets : undefined };
       const resolved = await completeBoard(options, source);
       if (!resolved.config) throw new Error("could not detect a board");
@@ -129,12 +137,18 @@ export async function board(options) {
   if (source.session) {
     if (!live) throw new Error(`${source.configPath}: live session config requires --serve without --scan or --out`);
     const boards = await sessionBoards(source);
+    for (const item of boards) {
+      if (item.payload) {
+        const message = notice(item.payload);
+        if (message) process.stderr.write(`${item.root}:\n${message}`);
+      } else {
+        for (const warning of item.warnings) {
+          process.stderr.write(`  ${source.configPath} ${warning.path}: ${warning.reason}\n`);
+        }
+      }
+    }
     if (!boards.some((item) => item.config)) {
       throw new Error(`no available boards\n${boards.map((item) => `  ${item.root}: ${item.reason}`).join("\n")}`);
-    }
-    for (const item of boards) {
-      const message = item.payload && notice(item.payload);
-      if (message) process.stderr.write(`${item.root}:\n${message}`);
     }
     const { serveBoards } = await import("./serve.mjs");
     return serveBoards(boards, options);

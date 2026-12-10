@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { join, relative, isAbsolute, sep } from "node:path";
+import { join } from "node:path";
 import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
@@ -355,11 +355,7 @@ function title(name) {
 
 export async function detect(root, options = {}) {
   const report = { root };
-  const excludedRoots = options.excludedRoots || [];
-  const walkOptions = { skip: (path) => excludedRoots.some((excludedRoot) => {
-    const fromExcluded = relative(excludedRoot, join(root, path));
-    return fromExcluded === "" || (fromExcluded !== ".." && !fromExcluded.startsWith(`..${sep}`) && !isAbsolute(fromExcluded));
-  }) };
+  const walkOptions = { excludedRoots: options.excludedRoots };
   const found = options.tickets
     ? { files: (await walk(root, walkOptions)).filter((p) => matchGlob(p, options.tickets)), base: "" }
     : await findCandidates(root, walkOptions);

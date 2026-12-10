@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { join, relative, isAbsolute, sep } from "node:path";
+import { join } from "node:path";
 import { matchGlob, globRoot, walk } from "./walk.mjs";
 import { datesFor } from "./dates.mjs";
 import { makeExcerpt, findRefs } from "./text.mjs";
@@ -163,14 +163,8 @@ export async function scan(context) {
 
   const parser = await loadParser(root, config);
   // A glob cannot escape upward from its own root, so nothing above it is worth walking.
-  const excluded = context.excludedRoots || [];
-  const insideExcluded = (path) => excluded.some((excludedRoot) => {
-    const pathFromExcluded = relative(excludedRoot, join(root, path));
-    return pathFromExcluded === "" || (pathFromExcluded !== ".." && !pathFromExcluded.startsWith(`..${sep}`) && !isAbsolute(pathFromExcluded));
-  });
-  const under = await walk(scope ? join(root, scope) : root, {
-    skip: (path) => insideExcluded(scope ? join(scope, path) : path),
-  });
+  const { excludedRoots = [] } = context;
+  const under = await walk(scope ? join(root, scope) : root, { excludedRoots });
   const files = under
     .map((path) => (scope ? `${scope}/${path}` : path))
     .filter((path) => matchGlob(path, glob));
@@ -199,10 +193,10 @@ export async function scan(context) {
     files: files.filter((path) => path === group.path || path.startsWith(`${group.path}/`)),
   }));
   if (!config.documents || config.documents.context !== false) {
-    const found = await discoverContexts(root);
+    const found = await discoverContexts(root, excludedRoots);
     warnings.push(...found.warnings);
     for (const held of found.contexts) {
-      if (!insideExcluded(held.lead)) plans.push({ kind: "context", ...held, files: held.files.filter((path) => !insideExcluded(path)) });
+      plans.push({ kind: "context", ...held });
     }
   }
   plans.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

@@ -2,8 +2,8 @@
 import { createServer } from "node:http";
 import { watch } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join, relative, isAbsolute, sep } from "node:path";
-import { globRoot, walk } from "./walk.mjs";
+import { join } from "node:path";
+import { globRoot, walk, walkBase } from "./walk.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
 import { bake, summary } from "./bake.mjs";
@@ -63,17 +63,10 @@ function nativeWatcher(dirs, fire) {
   };
 }
 
-function excludedPath(path, excludedRoots) {
-  return excludedRoots.some((root) => {
-    const fromRoot = relative(root, path);
-    return fromRoot === "" || (fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot));
-  });
-}
-
 async function mark(dirs, excludedRoots = []) {
   const marks = [];
   for (const dir of dirs) {
-    for (const path of await walk(dir, { skip: (entry) => excludedPath(join(dir, entry), excludedRoots) })) {
+    for (const path of await walk(dir, { excludedRoots })) {
       try {
         const info = await stat(join(dir, path));
         marks.push(`${dir}/${path}:${info.mtimeMs}:${info.size}`);
@@ -182,7 +175,9 @@ export async function serveBoards(boards, options) {
   for (const state of states) {
     if (!state.config) continue;
     const base = globRoot(state.config.tickets);
-    state.watcher = createWatcher({ dirs: [base ? join(state.root, base) : state.root], mode: options.watchMode, excludedRoots: state.excludedRoots, onChange() {
+    const dir = base ? join(state.root, base) : state.root;
+    if (!await walkBase(dir, state.excludedRoots)) continue;
+    state.watcher = createWatcher({ dirs: [dir], mode: options.watchMode, excludedRoots: state.excludedRoots, onChange() {
       clearTimeout(state.timer);
       state.timer = setTimeout(() => {
         state.pending = state.pending.then(async () => {

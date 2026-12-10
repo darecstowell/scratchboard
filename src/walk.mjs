@@ -1,5 +1,6 @@
-import { readdir } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
+import { pathWithin } from "./root.mjs";
 
 const SKIP_DIRS = new Set([".git", "node_modules"]);
 const REGEX_SPECIALS = /[.+^${}()|[\]\\]/g;
@@ -58,12 +59,20 @@ export function globRoot(glob) {
   return fixed.join("/");
 }
 
-export async function walk(root, options = {}) {
-  const skip = options.skip || (() => false);
+export async function walkBase(root, excludedRoots) {
+  if (!excludedRoots.length) return root;
+  const actual = await realpath(root).catch(() => root);
+  if (excludedRoots.some((excluded) => pathWithin(excluded, actual))) return null;
+  return actual;
+}
+
+export async function walk(root, { excludedRoots = [] } = {}) {
+  const base = await walkBase(root, excludedRoots);
+  if (!base) return [];
   const found = [];
 
   async function descend(relative) {
-    const absolute = relative ? join(root, relative) : root;
+    const absolute = relative ? join(base, relative) : base;
     let entries;
     try {
       entries = await readdir(absolute, { withFileTypes: true });
@@ -75,10 +84,9 @@ export async function walk(root, options = {}) {
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue;
-        if (skip(path, true)) continue;
+        if (excludedRoots.some((excluded) => pathWithin(excluded, join(base, path)))) continue;
         await descend(path);
       } else if (entry.isFile()) {
-        if (skip(path, false)) continue;
         found.push(path);
       }
     }

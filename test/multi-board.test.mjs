@@ -1,7 +1,7 @@
 import { test, writeRepo } from './context.mjs';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
@@ -42,6 +42,15 @@ async function launch(t, cwd, args = []) {
   return { base, get errors() { return errors; } };
 }
 
+async function loadPayload(base, route) {
+  const response = await fetch(new URL(route, base));
+  assert.equal(response.status, 200);
+  const page = await response.text();
+  const data = page.match(/<script type="application\/json" id="payload">([^<]+)<\/script>/);
+  assert.ok(data, `missing board payload at ${route}`);
+  return JSON.parse(data[1]);
+}
+
 async function writeBoard(root, title) {
   await mkdir(join(root, 'tickets', 'todo'), { recursive: true });
   await writeFile(join(root, 'tickets', 'todo', '1-one.md'), `---\ntitle: ${title} ticket\n---\n# ${title} ticket\n`);
@@ -78,12 +87,7 @@ test('plain directories and checkout subdirectories serve tickets with local dat
     ['/', 'Plain ticket', 'mtime', '2023-07-09'],
     ['/boards/1', 'Nested ticket', 'git', '2020-04-12'],
   ]) {
-    const response = await fetch(new URL(route, base));
-    assert.equal(response.status, 200);
-    const page = await response.text();
-    const data = page.match(/<script type="application\/json" id="payload">([^<]+)<\/script>/);
-    assert.ok(data, `missing board payload at ${route}`);
-    const payload = JSON.parse(data[1]);
+    const payload = await loadPayload(base, route);
     assert.deepEqual(payload.tickets.map(({ id, title, path, date_source, created, updated }) =>
       [id, title, path, date_source, created, updated]), [['1', expectedTitle, ticketPath, source, date, date]]);
   }
@@ -307,29 +311,7 @@ test('startup warnings include the affected checkout path', async (t) => {
   assert.ok(server.errors.includes('unknownSetting'));
 });
 
-test('a checkout subdirectory keeps its scan and notifications independent of its parent', async (t) => {
-  const dir = await writeRepo(t);
-  const parent = join(dir, 'parent');
-  const nested = join(parent, `nested-${'x'.repeat(160)}`);
-  await checkout(parent, 'Parent $$ board');
-  await writeBoard(nested, 'Nested');
-  const configPath = join(parent, 'scratchboard.json');
-  const config = JSON.parse(await readFile(configPath, 'utf8'));
-  config.tickets = '**/*.md';
-  await writeFile(configPath, JSON.stringify(config));
-  const session = join(dir, 'live.json');
-  await writeSession(session, [parent, nested]);
-  const { base } = await launch(t, process.cwd(), ['--config', session]);
-  const page = await (await fetch(base)).text();
-  assert.ok(page.includes('>Parent $$ board <small>'));
-  assert.ok(page.indexOf('<div class="frame"><nav aria-label="Live boards"') !== -1);
-  assert.match(page, /<nav[^>]*max-height: 30vh[^>]*overflow-y: auto/);
-  assert.match(page, /<a[^>]*max-width: 100%[^>]*overflow-wrap: anywhere/);
-  assert.ok(page.includes(nested));
-  assert.match(page, /Parent \$\$ board ticket/);
-  assert.doesNotMatch(page, /Nested ticket/);
-  const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
-  assert.match(nestedPage, /Nested ticket/);
+async function assertChildUpdate(t, base, nested) {
   const response = await fetch(new URL('/boards/0/events', base));
   const reader = response.body.getReader();
   const nestedResponse = await fetch(new URL('/boards/1/events', base));
@@ -357,6 +339,74 @@ test('a checkout subdirectory keeps its scan and notifications independent of it
   assert.match(nestedEvent, /Changed nested ticket/);
   const result = await Promise.race([event.then(() => 'event'), new Promise(resolve => { setTimeout(() => resolve('quiet'), 1500); })]);
   assert.equal(result, 'quiet');
+}
+
+test('a checkout subdirectory keeps its scan and notifications independent of its parent', async (t) => {
+  const dir = await writeRepo(t);
+  const parent = join(dir, 'parent');
+  const nested = join(parent, `nested-${'x'.repeat(160)}`);
+  await checkout(parent, 'Parent $$ board');
+  await writeBoard(nested, 'Nested');
+  const configPath = join(parent, 'scratchboard.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.tickets = '**/*.md';
+  await writeFile(configPath, JSON.stringify(config));
+  const session = join(dir, 'live.json');
+  await writeSession(session, [parent, nested]);
+  const { base } = await launch(t, process.cwd(), ['--config', session]);
+  const page = await (await fetch(base)).text();
+  assert.ok(page.includes('>Parent $$ board <small>'));
+  assert.ok(page.indexOf('<div class="frame"><nav aria-label="Live boards"') !== -1);
+  assert.match(page, /<nav[^>]*max-height: 30vh[^>]*overflow-y: auto/);
+  assert.match(page, /<a[^>]*max-width: 100%[^>]*overflow-wrap: anywhere/);
+  assert.ok(page.includes(nested));
+  assert.match(page, /Parent \$\$ board ticket/);
+  assert.doesNotMatch(page, /Nested ticket/);
+  const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
+  assert.match(nestedPage, /Nested ticket/);
+  await assertChildUpdate(t, base, nested);
+});
+
+test('a ticket glob through a directory alias keeps a listed child independent', async (t) => {
+  const dir = await writeRepo(t);
+  const parent = join(dir, 'parent');
+  const nested = join(parent, 'nested');
+  await writeBoard(parent, 'Parent');
+  await writeBoard(nested, 'Nested');
+  await symlink('nested', join(parent, 'alias'), 'dir');
+  const configPath = join(parent, 'scratchboard.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  config.tickets = 'alias/tickets/**/*.md';
+  await writeFile(configPath, JSON.stringify(config));
+  const standalone = JSON.parse(execFileSync(process.execPath, [cli, '--scan', '--config', configPath], { encoding: 'utf8' }));
+  assert.deepEqual(standalone.tickets.map(ticket => ticket.title), ['Nested ticket']);
+
+  const session = join(dir, 'live.json');
+  await writeSession(session, [parent, nested]);
+  const { base } = await launch(t, dir, ['--config', session]);
+  const parentPage = await (await fetch(base)).text();
+  assert.doesNotMatch(parentPage, /Nested ticket/);
+  const nestedPage = await (await fetch(new URL('/boards/1', base))).text();
+  assert.match(nestedPage, /Nested ticket/);
+  await assertChildUpdate(t, base, nested);
+});
+
+test('a context map leaves documents and warnings for a listed child to that board', async (t) => {
+  const parent = await writeRepo(t);
+  const nested = join(parent, 'nested');
+  await writeBoard(parent, 'Parent');
+  await writeBoard(nested, 'Nested');
+  await symlink('nested', join(parent, 'alias'), 'dir');
+  await writeFile(join(nested, 'CONTEXT.md'), '# Nested context heading\n');
+  await writeFile(join(parent, 'CONTEXT-MAP.md'), '# Context map\n\n## Contexts\n\n- [Nested board](nested/CONTEXT.md)\n- [Via alias](alias/CONTEXT.md)\n- [Missing through alias](alias/missing/CONTEXT.md)\n');
+  const session = join(parent, 'live.json');
+  await writeSession(session, [parent, nested]);
+  const { base } = await launch(t, parent, ['--config', session]);
+  const parentPayload = await loadPayload(base, '/boards/0');
+  assert.deepEqual(parentPayload.groups, []);
+  assert.ok(parentPayload.warnings.every(warning => !warning.reason.includes('resolves to nothing')));
+  const childPayload = await loadPayload(base, '/boards/1');
+  assert.deepEqual(childPayload.groups.map(group => group.title), ['Nested context heading']);
 });
 
 test('autodetection excludes a listed child of a plain directory', async (t) => {
@@ -417,8 +467,8 @@ test('full and partial inline settings customize each live board independently',
     }
   `);
   const session = join(dir, 'live.json');
-  await writeFile(session, JSON.stringify({ boards: [
-    { root: 'partial', config: {
+  const contents = JSON.stringify({ sessionFuture: { enabled: true }, boards: [
+    { root: 'partial', entryFuture: { enabled: true }, config: {
       title: 'Inline board',
       tickets: 'tracker/**/*.md',
       format: 'unrecognized',
@@ -432,16 +482,11 @@ test('full and partial inline settings customize each live board independently',
       lanes: [{ name: 'Custom lane', match: { path: 'tasks/**' } }],
       facets: ['severity'],
     } },
-  ] }));
+  ] });
+  await writeFile(session, contents);
 
   const { base, errors } = await launch(t, process.cwd(), ['--config', session]);
-  async function loadPayload(path) {
-    const response = await fetch(new URL(path, base));
-    assert.equal(response.status, 200);
-    const page = await response.text();
-    return JSON.parse(page.match(/<script type="application\/json" id="payload">([^]*?)<\/script>/)[1]);
-  }
-  const detected = await loadPayload('/');
+  const detected = await loadPayload(base, '/');
   assert.equal(detected.title, 'Inline board');
   assert.equal(detected.format, 'key-value-block');
   assert.deepEqual(detected.lanes.map(lane => lane.name), ['All']);
@@ -449,10 +494,14 @@ test('full and partial inline settings customize each live board independently',
     ['1', 'Inline ticket 1'], ['2', 'Inline ticket 2'], ['3', 'Inline ticket 3'],
   ]);
   assert.ok(errors.includes(partial));
+  assert.match(errors, /unknown key "sessionFuture"/);
+  assert.ok(detected.warnings.some(warning => warning.path === 'boards[0]' && warning.reason.includes('unknown key "entryFuture"')));
+  assert.ok(detected.warnings.every(warning => !warning.reason.includes('sessionFuture')));
+  assert.equal(await readFile(session, 'utf8'), contents);
   assert.ok(detected.warnings.some(warning => warning.reason.includes('unknown format "unrecognized"')));
   assert.ok(detected.warnings.some(warning => warning.reason.includes('unknown key "inlineOnlyWarning"')));
 
-  const customized = await loadPayload('/boards/1');
+  const customized = await loadPayload(base, '/boards/1');
   assert.equal(customized.title, 'Parser board');
   assert.equal(customized.format, 'parser:./reader.mjs');
   assert.deepEqual(customized.lanes.map(lane => lane.name), ['Custom lane']);
@@ -460,5 +509,5 @@ test('full and partial inline settings customize each live board independently',
   assert.deepEqual(customized.tickets.map(({ id, path, title }) => [id, path, title]), [
     ['1', 'tasks/1-custom.md', 'Custom parser ticket'],
   ]);
-  assert.ok(customized.warnings.every(warning => !warning.reason.includes('inlineOnlyWarning')));
+  assert.ok(customized.warnings.every(warning => !/entryFuture|inlineOnlyWarning|sessionFuture/.test(warning.reason)));
 });

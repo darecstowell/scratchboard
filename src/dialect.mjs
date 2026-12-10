@@ -1,6 +1,7 @@
 import { readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { nameFile } from "./naming.mjs";
+import { pathWithin } from "./root.mjs";
 
 /**
  * The one place scratchboard names the upstream layout. Recognition, the assembly of a group,
@@ -448,9 +449,9 @@ export const NOT_A_LEAD = `names no ${CONTEXT_LEAD} and is refused`;
 /**
  * The whole defence for every path the scanner opens outside the walk, the fixed names and the
  * untrusted link targets alike. A path that escapes by string, by scheme, by percent escape, or
- * by symbolic link is refused.
+ * by symbolic link is refused with null. An excluded board path is skipped with undefined.
  */
-export async function inRoot(root, target) {
+export async function inRoot(root, target, excludedRoots = []) {
   if (typeof target !== "string" || !target) return null;
   let wanted = target;
   try {
@@ -463,23 +464,26 @@ export async function inRoot(root, target) {
 
   const base = await realpath(root).catch(() => resolve(root));
   const full = resolve(base, wanted);
-  if (!under(base, full)) return null;
-  const real =
-    (await realpath(full).catch(() => null)) ??
-    (await realpath(dirname(full)).catch(() => null));
-  if (real !== null && !under(base, real)) return null;
+  if (!pathWithin(base, full)) return null;
+  const excluded = (path) => excludedRoots.some((board) => pathWithin(board, path));
+  if (excluded(full)) return undefined;
+  let real = await realpath(full).catch(() => null);
+  for (let parent = dirname(full); real === null && pathWithin(base, parent); parent = dirname(parent)) {
+    real = await realpath(parent).catch(() => null);
+    if (!excludedRoots.length || parent === base) break;
+  }
+  if (real !== null) {
+    if (excluded(real)) return undefined;
+    if (!pathWithin(base, real)) return null;
+  }
   return full.slice(base.length + 1).split(sep).join("/");
 }
 
-function under(base, path) {
-  return path === base || path.startsWith(base + sep);
-}
-
 /** A fixed name is fenced like a link target: the directory is realpathed before it is read. */
-async function listDecisions(root, dir) {
+async function listDecisions(root, dir, excludedRoots) {
   const wanted = [dir, DECISIONS_DIR].filter(Boolean).join("/");
-  const at = await inRoot(root, wanted);
-  if (at === null) return { files: [], refused: wanted };
+  const at = await inRoot(root, wanted, excludedRoots);
+  if (at == null) return { files: [], refused: at === null ? wanted : null };
   let entries;
   try {
     entries = await readdir(join(root, at), { withFileTypes: true });
@@ -496,9 +500,7 @@ async function listDecisions(root, dir) {
   return { files, refused: null };
 }
 
-async function readContextAt(root, lead, title) {
-  const at = await inRoot(root, lead);
-  if (at === null) return { context: null, refused: lead };
+async function readContextAt(root, at, title, excludedRoots) {
   let text;
   try {
     text = await readFile(join(root, at), "utf8");
@@ -506,7 +508,7 @@ async function readContextAt(root, lead, title) {
     return { context: null, refused: null };
   }
   const dir = at.includes("/") ? at.slice(0, at.lastIndexOf("/")) : "";
-  const decisions = await listDecisions(root, dir);
+  const decisions = await listDecisions(root, dir, excludedRoots);
   return {
     context: {
       path: dir || ".",
@@ -519,7 +521,7 @@ async function readContextAt(root, lead, title) {
 }
 
 /** Three fixed reads and never a second glob: two named files and one shallow directory. */
-export async function discoverContexts(root) {
+export async function discoverContexts(root, excludedRoots = []) {
   const contexts = [];
   const warnings = [];
   const refuse = (path) => warnings.push({ path, reason: `${path} ${ESCAPE_REASON}` });
@@ -528,10 +530,10 @@ export async function discoverContexts(root) {
     return held.context;
   };
 
-  const mapAt = await inRoot(root, CONTEXT_MAP);
+  const mapAt = await inRoot(root, CONTEXT_MAP, excludedRoots);
   if (mapAt === null) refuse(CONTEXT_MAP);
   const mapText =
-    mapAt === null ? null : await readFile(join(root, mapAt), "utf8").catch(() => null);
+    mapAt == null ? null : await readFile(join(root, mapAt), "utf8").catch(() => null);
 
   if (mapText !== null) {
     const links = contextLinks(mapText);
@@ -550,12 +552,13 @@ export async function discoverContexts(root) {
         warnings.push({ path: CONTEXT_MAP, reason: `the link to ${link.target} ${NOT_A_LEAD}` });
         continue;
       }
-      const target = await inRoot(root, wanted);
+      const target = await inRoot(root, wanted, excludedRoots);
+      if (target === undefined) continue;
       if (target === null) {
         warnings.push({ path: CONTEXT_MAP, reason: `the link to ${link.target} ${ESCAPE_REASON}` });
         continue;
       }
-      const held = take(await readContextAt(root, target, link.title));
+      const held = take(await readContextAt(root, target, link.title, excludedRoots));
       if (!held) {
         warnings.push({
           path: CONTEXT_MAP,
@@ -570,7 +573,11 @@ export async function discoverContexts(root) {
     }
   }
 
-  const own = take(await readContextAt(root, CONTEXT_LEAD, null));
-  if (own && !contexts.some((one) => one.lead === own.lead)) contexts.unshift(own);
+  const ownAt = await inRoot(root, CONTEXT_LEAD, excludedRoots);
+  if (ownAt === null) refuse(CONTEXT_LEAD);
+  if (ownAt != null) {
+    const own = take(await readContextAt(root, ownAt, null, excludedRoots));
+    if (own && !contexts.some((one) => one.lead === own.lead)) contexts.unshift(own);
+  }
   return { contexts, warnings };
 }
