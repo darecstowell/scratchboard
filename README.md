@@ -87,7 +87,14 @@ Search, filters, and sort live in the URL hash, so a filtered board is a link yo
 themes ship, `latte` and `phosphor`.
 
 To keep the guess, the first run offers to save it and `scratchboard init` writes it any time.
-Both write `scratchboard.json` at the repo root. Commit it and later runs skip detection.
+Both write `scratchboard.json` in the directory you ran from, as a one-board file. If detection
+picked a parent Git root, the file records it as a relative `root`, so the next launch from that
+directory reads the same tickets. Commit it and later runs skip detection. A `scratchboard.json`
+in a parent directory is never read or overwritten.
+
+Scratchboard looks for `scratchboard.json` in the directory you run from and nowhere above it.
+`--config <path>` selects a file from anywhere. With no file, it detects the Git root, or uses
+the current directory outside a repo.
 
 ### Live reload
 
@@ -118,7 +125,8 @@ listed directory is ignored, so the session file alone decides each board's sett
 
 A file with one entry works with `--serve`, `--scan`, and HTML export, and its `root` defaults
 to the directory holding the file. A file with several entries needs `--serve`, and scan and
-export reject it. `init` still needs a flat board config.
+export reject it. `init` updates a flat config or a one-entry file in its current format, keeping
+the board root and any setting it does not know. It refuses a multi-entry file before writing.
 
 
 <!-- IMAGE SLOT 3: animated capture of a live reload.

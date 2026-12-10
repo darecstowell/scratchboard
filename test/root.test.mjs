@@ -7,19 +7,23 @@ const DIRS = ["repo/deep/deeper", "repo/.git"];
 
 const tree = (t, files = {}, extra = []) => writeRepo(t, files, { dirs: [...DIRS, ...extra] });
 
-test("the nearest ancestor holding a config wins", async (t) => {
-  const base = await tree(t, { "repo/scratchboard.json": "{}" });
-  const found = resolveRoot({}, join(base, "repo", "deep", "deeper"));
-  assert.equal(found.root, join(base, "repo"));
-  assert.equal(found.configPath, join(base, "repo", "scratchboard.json"));
+test("a config in the starting directory wins", async (t) => {
+  const base = await tree(t, { "repo/deep/deeper/scratchboard.json": "{}" });
+  const start = join(base, "repo", "deep", "deeper");
+  const found = resolveRoot({}, start);
+  assert.equal(found.root, start);
+  assert.equal(found.configPath, join(start, "scratchboard.json"));
   assert.equal(found.source, "config");
 });
 
-test("a config beats a .git higher up and a .git beside it", async (t) => {
-  const base = await tree(t, { "repo/deep/scratchboard.json": "{}" });
-  const found = resolveRoot({}, join(base, "repo", "deep", "deeper"));
-  assert.equal(found.root, join(base, "repo", "deep"));
-  assert.equal(found.source, "config");
+test("a config in a parent directory is not discovered", async (t) => {
+  const base = await tree(t, { "repo/scratchboard.json": "{}", "repo/deep/scratchboard.json": "{}" });
+  const start = join(base, "repo", "deep", "deeper");
+  const found = resolveRoot({}, start);
+  assert.equal(found.root, join(base, "repo"));
+  assert.equal(found.configPath, null);
+  assert.equal(found.source, "git");
+  assert.equal(found.startDir, start);
 });
 
 test("with no config the repo root wins", async (t) => {

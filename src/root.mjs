@@ -27,10 +27,12 @@ function ascend(from, name) {
 }
 
 /**
- * `--config` names the config and its directory becomes the root. Otherwise the nearest
- * ancestor holding a config wins, then the nearest holding `.git`, then the current directory.
+ * `--config` names the config and its directory becomes the root. Otherwise a config in the
+ * starting directory wins, then the nearest ancestor holding `.git`, then the starting
+ * directory. `startDir` is where a new config is saved.
  */
 export function resolveRoot(options = {}, cwd = process.cwd()) {
+  const startDir = resolve(cwd);
   if (options.config) {
     const configPath = isAbsolute(options.config)
       ? options.config
@@ -38,20 +40,21 @@ export function resolveRoot(options = {}, cwd = process.cwd()) {
     if (!isFile(configPath)) {
       throw new Error(`no config at ${options.config}`);
     }
-    return { root: dirname(configPath), configPath, source: "flag" };
+    return { root: dirname(configPath), configPath, source: "flag", startDir };
   }
 
-  const fromConfig = ascend(cwd, CONFIG_NAME);
-  if (fromConfig) {
-    return {
-      root: fromConfig,
-      configPath: join(fromConfig, CONFIG_NAME),
-      source: "config",
-    };
+  if (existsSync(join(startDir, CONFIG_NAME))) {
+    return { root: startDir, configPath: join(startDir, CONFIG_NAME), source: "config", startDir };
   }
 
   const fromGit = ascend(cwd, ".git");
-  if (fromGit) return { root: fromGit, configPath: null, source: "git" };
+  if (fromGit) return { root: fromGit, configPath: null, source: "git", startDir };
 
-  return { root: resolve(cwd), configPath: null, source: "cwd" };
+  return { root: startDir, configPath: null, source: "cwd", startDir };
+}
+
+/** The canonical new config: one board, rooted relative to the file that holds it. */
+export function newBoardsFile(startDir, root, config) {
+  const rel = relative(startDir, root).split(sep).join("/");
+  return { boards: [{ ...(rel ? { root: rel } : {}), config }] };
 }

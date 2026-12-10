@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { join } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
-import { CONFIG_NAME, resolveRoot } from "./root.mjs";
-import { readConfig, withUnknown } from "./config.mjs";
+import { CONFIG_NAME, newBoardsFile, resolveRoot } from "./root.mjs";
+import { readConfig, validate, withUnknown } from "./config.mjs";
 
 /** Heuristic for every user, not a special case for any one repo. */
 const PREFERRED_DIRS = [".scratch", ".tickets", "docs/issues", "issues", "tasks"];
@@ -425,11 +425,53 @@ function ask(question, fallback) {
 
 export const interactive = () => process.stdin.isTTY && process.stdout.isTTY;
 
+/** A one-entry file is updated through its entry, and anything longer is refused. */
+function singleEntry(raw, configPath) {
+  const entries = raw.boards;
+  if (!Array.isArray(entries) || !entries.length) {
+    throw new Error(`${configPath}: boards must be a non-empty array`);
+  }
+  if (entries.length > 1) {
+    throw new Error(
+      `${configPath}: ${entries.length} boards; init updates a flat or one-board config, so nothing was written`
+    );
+  }
+  const [entry] = entries;
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    throw new Error(`${configPath}: boards[0] must be an object`);
+  }
+  if (entry.root !== undefined && (typeof entry.root !== "string" || !entry.root.trim())) {
+    throw new Error(`${configPath}: boards[0].root must be a non-empty string`);
+  }
+  if (Object.hasOwn(entry, "config") && (!entry.config || typeof entry.config !== "object" || Array.isArray(entry.config))) {
+    throw new Error(`${configPath}: boards[0].config must be an object`);
+  }
+  return entry;
+}
+
 export async function init(options) {
-  const { root, configPath } = resolveRoot(options);
+  const resolved = resolveRoot(options);
+  const { configPath, startDir } = resolved;
+  let { root } = resolved;
   const warnings = [];
-  const { raw, config: existing, readable, session } = readConfig(configPath, warnings);
-  if (session) throw new Error(`${configPath}: live session config requires --serve`);
+  const read = readConfig(configPath, warnings);
+  const { readable, session } = read;
+  let { raw, config: existing } = read;
+  let entry = null;
+  if (session) {
+    entry = singleEntry(raw, configPath);
+    root = resolvePath(dirname(configPath), entry.root ?? ".");
+    try {
+      if (!(await stat(root)).isDirectory()) throw new Error("path is not a directory");
+    } catch (error) {
+      throw new Error(
+        `${configPath}: ${root}: ${error.code === "ENOENT" ? "directory not found" : error.message}`,
+        { cause: error }
+      );
+    }
+    raw = entry.config ?? {};
+    existing = validate(raw, warnings);
+  }
 
   if (!readable) {
     for (const warning of warnings) process.stderr.write(`✗ ${warning.path}: ${warning.reason}\n`);
@@ -461,9 +503,12 @@ export async function init(options) {
   }
 
   // A failed write must not truncate a config holding keys this version cannot rewrite.
-  const target = configPath || join(root, CONFIG_NAME);
+  const target = configPath || join(startDir, CONFIG_NAME);
+  const file = entry
+    ? { ...read.raw, boards: [{ ...entry, config }] }
+    : configPath ? config : newBoardsFile(startDir, root, config);
   const staging = `${target}.writing`;
-  await writeFile(staging, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+  await writeFile(staging, `${JSON.stringify(file, null, 2)}\n`, "utf8");
   await rename(staging, target);
   process.stdout.write(`✓ wrote ${CONFIG_NAME}\n`);
 }

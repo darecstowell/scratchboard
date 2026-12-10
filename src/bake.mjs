@@ -2,7 +2,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONFIG_NAME } from "./root.mjs";
+import { CONFIG_NAME, newBoardsFile } from "./root.mjs";
 import { configFrom, interactive } from "./detect.mjs";
 import { openInBrowser } from "./open.mjs";
 
@@ -158,19 +158,21 @@ function ask(question) {
 }
 
 /** The payoff comes first, so this runs after the board is already open. */
-async function offerToSave({ root, report, configPath, say }) {
-  if (configPath || !report || !report.format || !interactive()) return;
-  const answer = await ask("\n? Save this as scratchboard.json so you can tune it? (y/N) ");
+async function offerToSave({ root, report, configPath, startDir, say, prompt }) {
+  if (configPath || !report || !report.format) return;
+  if (!prompt && !interactive()) return;
+  const answer = await (prompt || ask)("\n? Save this as scratchboard.json so you can tune it? (y/N) ");
   if (!/^y(es)?$/i.test(answer)) return;
+  const dir = startDir || root;
   await writeFile(
-    join(root, CONFIG_NAME),
-    `${JSON.stringify(configFrom(report), null, 2)}\n`,
-    "utf8"
+    join(dir, CONFIG_NAME),
+    `${JSON.stringify(newBoardsFile(dir, root, configFrom(report)), null, 2)}\n`,
+    { encoding: "utf8", flag: "wx" }
   );
   say(`  wrote ${CONFIG_NAME}\n`);
 }
 
-export async function bakeToFile({ payload, options, report, root, configPath, print = null }) {
+export async function bakeToFile({ payload, options, report, root, configPath, startDir, print = null, prompt = null }) {
   const say = print || ((text) => process.stdout.write(text));
   const html = await bake({ payload });
   const target = options.out ? resolve(options.out) : await tempTarget();
@@ -183,6 +185,6 @@ export async function bakeToFile({ payload, options, report, root, configPath, p
   const opened = options.open === false ? false : openInBrowser(target);
   say(`${summary(payload, report)}  ${opened ? "opened" : "wrote"} ${target}\n`);
 
-  await offerToSave({ root, report, configPath, say });
+  await offerToSave({ root, report, configPath, startDir, say, prompt });
   return target;
 }

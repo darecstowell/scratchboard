@@ -158,15 +158,15 @@ test('a malformed live session config reports its path and reason', async (t) =>
   }
 });
 
-test('init rejects a boards config until it learns the array', async (t) => {
+test('init rejects a multi-board config and leaves the file alone', async (t) => {
   const dir = await writeRepo(t);
   const session = join(dir, 'scratchboard.json');
-  const contents = JSON.stringify({ boards: [{ root: '.' }] });
+  const contents = JSON.stringify({ boards: [{ root: '.' }, { root: 'x' }] });
   await writeFile(session, contents);
   for (const args of [['init', '--yes'], ['init', '--serve', '--yes']]) {
     const { code, errors } = await runCli(dir, args);
     assert.equal(code, 1, args.join(' '));
-    assert.match(errors, /live session config requires --serve/);
+    assert.match(errors, /2 boards/);
     assert.ok(errors.includes(session));
   }
   assert.equal(await readFile(session, 'utf8'), contents);
