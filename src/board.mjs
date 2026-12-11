@@ -145,9 +145,7 @@ export async function board(options) {
       return serveBoards(boards, options);
     }
   }
-  const { root, configPath, startDir, config, warnings, report } = resolved
-    ? { ...resolved, configPath: source.configPath }
-    : await completeBoard(options, source);
+  const { root, configPath, startDir, config, warnings, report } = resolved ?? await completeBoard(options, source);
   if (!config) {
     process.stderr.write(failure(report));
     process.exitCode = 1;
