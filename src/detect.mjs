@@ -6,7 +6,7 @@ import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
 import { CONFIG_NAME, newBoardsFile, resolveRoot } from "./root.mjs";
-import { boardEntries, readConfig, validate, withUnknown } from "./config.mjs";
+import { boardEntries, isManyBoards, readConfig, validate, withUnknown } from "./config.mjs";
 
 /** Heuristic for every user, not a special case for any one repo. */
 const PREFERRED_DIRS = [".scratch", ".tickets", "docs/issues", "issues", "tasks"];
@@ -427,7 +427,7 @@ export const interactive = () => process.stdin.isTTY && process.stdout.isTTY;
 
 /** A one-entry file is updated through its entry, and anything longer is refused. */
 function singleEntry(raw, configPath) {
-  if (Array.isArray(raw.boards) && raw.boards.length > 1) {
+  if (isManyBoards(raw)) {
     throw new Error(
       `${configPath}: ${raw.boards.length} boards; init updates a flat or one-board config, so nothing was written`
     );

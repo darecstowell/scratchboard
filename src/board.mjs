@@ -1,7 +1,7 @@
 import { basename, dirname, resolve } from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathWithin, resolveRoot } from "./root.mjs";
-import { boardEntries, readConfig, validate } from "./config.mjs";
+import { boardEntries, isManyBoards, isOneBoard, readConfig, validate } from "./config.mjs";
 import { detect, configFrom, failure } from "./detect.mjs";
 import { scan } from "./scan.mjs";
 import { pkg } from "./cli.mjs";
@@ -68,7 +68,7 @@ function unknownSessionKeys(raw, known, path) {
  *   payload?: Awaited<ReturnType<typeof scan>> } & Partial<Awaited<ReturnType<typeof completeBoard>>>} SessionBoard
  */
 async function sessionBoards({ configPath, raw }) {
-  const entries = boardEntries(raw, configPath, { rootOptional: Array.isArray(raw.boards) && raw.boards.length === 1 });
+  const entries = boardEntries(raw, configPath, { rootOptional: isOneBoard(raw) });
   for (const warning of unknownSessionKeys(raw, ["boards"], configPath)) {
     process.stderr.write(`  ${warning.path}: ${warning.reason}\n`);
   }
@@ -117,7 +117,7 @@ export async function board(options) {
   }
   let resolved;
   if (source.session) {
-    if (Array.isArray(source.raw.boards) && source.raw.boards.length > 1 && !live) {
+    if (isManyBoards(source.raw) && !live) {
       throw new Error(
         `${source.configPath}: ${source.raw.boards.length} boards require --serve without --scan or --out; scan and export need a one-board config`
       );

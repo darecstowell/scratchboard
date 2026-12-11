@@ -290,6 +290,16 @@ export function readConfig(configPath, warnings) {
   return { ...none, raw, config: validate(raw, warnings) };
 }
 
+/** A boards file with exactly one entry, the shape scan, export and init all accept. */
+export function isOneBoard(raw) {
+  return Array.isArray(raw.boards) && raw.boards.length === 1;
+}
+
+/** A boards file with several entries, which only a live session can serve. */
+export function isManyBoards(raw) {
+  return Array.isArray(raw.boards) && raw.boards.length > 1;
+}
+
 /** The entries of a `boards` list, each checked the same way for init and for the session. */
 export function boardEntries(raw, configPath, { rootOptional }) {
   const entries = raw.boards;
