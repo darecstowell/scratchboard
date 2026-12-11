@@ -61,11 +61,13 @@ positions, the search box, and an open ticket all survive. If the ticket you hav
 from the new scan, the board says so rather than leaving a stale copy on screen.
 
 **`init`.** Runs detection and writes `scratchboard.json` in the current directory, as a
-one-board file whose `root` points at the detected root when that differs. In a terminal it asks you
-to confirm the ticket glob and the format, prints the lanes and facets it proposes, and asks
-whether to keep the facets. `--yes` and any non-interactive run skip all of that. It fills only
-the keys the config is missing, so a second run leaves your lanes alone. The file is written to
-a staging path and renamed, so a failed write cannot truncate the config you had.
+one-board file whose `root` points at the detected root when that differs. With `--config`, or a
+`scratchboard.json` already in the current directory, it updates that file instead and keeps its
+format, so an existing flat config stays flat. In a terminal it asks you to confirm the ticket
+glob and the format, prints the lanes and facets it proposes, and asks whether to keep the
+facets. `--yes` and any non-interactive run skip all of that. It fills only the keys the config
+is missing, so a second run leaves your lanes alone. The file is written to a staging path and
+renamed, so a failed write cannot truncate the config you had.
 
 After a zero-config run that found a board, scratchboard also offers to save the result once the
 board is already open. Answering no writes nothing.
@@ -103,9 +105,9 @@ against that board's root. Its ticket glob and custom parser path are relative t
 An entry with only `root` is a root-only entry and uses detection for every setting.
 
 Unavailable boards appear in the switcher with a reason. The server requires at least one
-available board. Restart to apply session config changes or retry an unavailable board. `init` updates a flat
-config or a one-entry file in place, keeping its `root` and any setting it does not know, and
-refuses a multi-entry file before writing.
+available board. Restart to apply session config changes or retry an unavailable board. `init`
+updates a flat config or a one-entry file in place, keeping its `root` and any setting it does
+not know, and refuses a multi-entry file before writing.
 
 ## Config file
 

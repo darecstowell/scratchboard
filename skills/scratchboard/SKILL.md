@@ -13,8 +13,8 @@ metadata:
 Detection finds the tickets, picks a preset, and proposes lanes and facets on its own, so the
 three jobs below are the parts that take judgement or code.
 
-You write two files, `scratchboard.json` and `scratchboard.parser.mjs`, both at the repo root,
-and you ask the user before each. None of the three jobs changes a ticket.
+You write two files, `scratchboard.json` in the directory you run from and
+`scratchboard.parser.mjs` at the repo root, and you ask the user before each. None of the three jobs changes a ticket.
 
 Moving a card is the other job and it needs no config. A lane that matches on a field is moved by
 writing that field in the ticket, one line, in the vocabulary the repo already uses. The board
@@ -56,8 +56,9 @@ you have read one of them.
 
 ## 2. Review detection
 
-`init` writes `scratchboard.json` with no prompt in an agent run, so ask first, then read back
-what it produced:
+`init` writes `scratchboard.json` in the directory you run from, as a one-board file, with no
+prompt in an agent run, so ask first, then read back what it produced. It never searches or
+writes a parent directory:
 
 ```bash
 npx scratchboard init --tickets '<glob>'

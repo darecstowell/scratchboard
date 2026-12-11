@@ -88,10 +88,10 @@ themes ship, `latte` and `phosphor`.
 
 To keep the guess, the first run offers to save it and `scratchboard init` writes it any time.
 Both write `scratchboard.json` in the directory you ran from, as a one-board file, and `init`
-keeps an existing flat config flat. If detection
-picked a parent Git root, the file records it as a relative `root`, so the next launch from that
-directory reads the same tickets. Commit it and later runs skip detection. A `scratchboard.json`
-in a parent directory is never read or overwritten.
+keeps an existing flat config flat. If detection picked a parent Git root, the file records it as
+a relative `root`, so the next launch from that directory reads the same tickets. Commit it and
+later runs skip detection. A `scratchboard.json` in a parent directory is never read or
+overwritten.
 
 Scratchboard looks for `scratchboard.json` in the directory you run from and nowhere above it.
 `--config <path>` selects a file from anywhere. With no file, it detects the Git root, or uses
