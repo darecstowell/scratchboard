@@ -14,7 +14,8 @@ Detection finds the tickets, picks a preset, and proposes lanes and facets on it
 three jobs below are the parts that take judgement or code.
 
 You write two files, `scratchboard.json` in the directory you run from and
-`scratchboard.parser.mjs` at the repo root, and you ask the user before each. None of the three jobs changes a ticket.
+`scratchboard.parser.mjs` at the repo root, and you ask the user before each. None of the three
+jobs changes a ticket.
 
 Moving a card is the other job and it needs no config. A lane that matches on a field is moved by
 writing that field in the ticket, one line, in the vocabulary the repo already uses. The board
