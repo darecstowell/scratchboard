@@ -48,9 +48,3 @@ export function resolveRoot(options = {}, cwd = process.cwd()) {
 
   return { root: startDir, configPath: null, source: "cwd", startDir };
 }
-
-/** The canonical new config: one board, rooted relative to the file that holds it. */
-export function newBoardsFile(startDir, root, config) {
-  const rel = relative(startDir, root).split(sep).join("/");
-  return { boards: [{ ...(rel ? { root: rel } : {}), config }] };
-}

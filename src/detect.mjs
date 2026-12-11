@@ -5,8 +5,8 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { matchGlob, walk } from "./walk.mjs";
 import { PRESETS } from "./scan.mjs";
 import { LEAD_DOCUMENTS } from "./dialect.mjs";
-import { CONFIG_NAME, newBoardsFile, resolveRoot } from "./root.mjs";
-import { boardEntries, isManyBoards, readConfig, validate, withUnknown } from "./config.mjs";
+import { CONFIG_NAME, resolveRoot } from "./root.mjs";
+import { boardEntries, isManyBoards, newBoardsFile, readConfig, validate, withUnknown } from "./config.mjs";
 
 /** Heuristic for every user, not a special case for any one repo. */
 const PREFERRED_DIRS = [".scratch", ".tickets", "docs/issues", "issues", "tasks"];

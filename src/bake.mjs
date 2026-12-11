@@ -2,7 +2,8 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { CONFIG_NAME, newBoardsFile } from "./root.mjs";
+import { CONFIG_NAME } from "./root.mjs";
+import { newBoardsFile } from "./config.mjs";
 import { configFrom, interactive } from "./detect.mjs";
 import { openInBrowser } from "./open.mjs";
 

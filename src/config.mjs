@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 
 const KNOWN_KEYS = new Set([
   "title",
@@ -288,6 +288,12 @@ export function readConfig(configPath, warnings) {
   }
   if (Object.hasOwn(raw, "boards")) return { ...none, raw, session: true };
   return { ...none, raw, config: validate(raw, warnings) };
+}
+
+/** The canonical new config: one board, rooted relative to the file that holds it. */
+export function newBoardsFile(startDir, root, config) {
+  const rel = relative(startDir, root).split(sep).join("/");
+  return { boards: [{ ...(rel ? { root: rel } : {}), config }] };
 }
 
 /** A boards file with exactly one entry, the shape scan, export and init all accept. */
